@@ -1216,10 +1216,10 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
   def test_leftovers_reads_the_file_of_the_deletion
     idle = pending_account("idle")
     path = delete_file(idle)
-    delete(cutover.read_delete_file(path), apply: true)
+    delete(read_delete_file(path), apply: true)
 
     assert_equal({ rows: 1, refused: 0, without_account: 1, with_account: 0, rendering_mode_keys: 0,
-                   index_documents: 0, left_behind: 0 }, leftovers(cutover.read_delete_file(path), apply: true))
+                   index_documents: 0, left_behind: 0 }, leftovers(read_delete_file(path), apply: true))
   end
 
   def test_leftovers_refuses_rows_that_name_no_account_or_one_twice
@@ -1443,7 +1443,7 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
 
     assert_equal [0, 0], [ApiKey.usable.count, ApiKey.where(revoked_at: nil).count]
     [api_keys(:admin_key), api_keys(:other_key), api_keys(:expired_key), extra].each do |key|
-      assert key.reload.revoked?
+      assert_not_nil key.reload.revoked_at
       assert_not key.usable?
     end
     assert_equal revoked_at, api_keys(:revoked_key).reload.revoked_at
@@ -1507,67 +1507,67 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
     expected = [{ row: 2, snucse_user_id: one.id.to_s, username: "first", sub: "9001" },
                 { row: 3, snucse_user_id: two.id.to_s, username: "second", sub: "9002" }]
 
-    assert_equal expected, cutover.read_link_file(link_file([one, "9001"], [two, "9002"]))
-    assert_equal expected, cutover.read_link_file(link_file([one, "9001"], [two, "9002"], line_end: "\n"))
+    assert_equal expected, read_link_file(link_file([one, "9001"], [two, "9002"]))
+    assert_equal expected, read_link_file(link_file([one, "9001"], [two, "9002"], line_end: "\n"))
     assert_equal({ rows: 2, to_link: 2, already_linked: 0, refused: 0, linked_before: 0, linked_after: 2 },
-                 link(cutover.read_link_file(link_file([one, "9001"], [two, "9002"])), apply: true))
+                 link(read_link_file(link_file([one, "9001"], [two, "9002"])), apply: true))
   end
 
   def test_reads_the_delete_file
     idle = pending_account("idle")
     expected = [{ row: 2, snucse_user_id: idle.id.to_s, username: "idle" }]
 
-    assert_equal expected, cutover.read_delete_file(delete_file(idle))
-    assert_equal expected, cutover.read_delete_file(delete_file(idle, line_end: "\n"))
-    assert_equal 1, delete(cutover.read_delete_file(delete_file(idle)), apply: true)[:accounts]
+    assert_equal expected, read_delete_file(delete_file(idle))
+    assert_equal expected, read_delete_file(delete_file(idle, line_end: "\n"))
+    assert_equal 1, delete(read_delete_file(delete_file(idle)), apply: true)[:accounts]
   end
 
   def test_reads_a_file_that_starts_with_a_byte_order_mark
     expected = [{ row: 2, snucse_user_id: "7", username: "이름", sub: "9001" }]
-    assert_equal expected, cutover.read_link_file(written("\uFEFFsnucse_id,snucse_username,id_sub\r\n7,이름,9001\r\n"))
+    assert_equal expected, read_link_file(written("\uFEFFsnucse_id,snucse_username,id_sub\r\n7,이름,9001\r\n"))
     assert_equal [{ row: 2, snucse_user_id: "7", username: "이름" }],
-                 cutover.read_delete_file(written("\uFEFFsnucse_id,username,created_at\n7,이름,2016-07-02 06:34:09\n"))
+                 read_delete_file(written("\uFEFFsnucse_id,username,created_at\n7,이름,2016-07-02 06:34:09\n"))
   end
 
   def test_reads_a_file_whose_last_line_does_not_end
     assert_equal [{ row: 2, snucse_user_id: "7", username: "name", sub: "9001" }],
-                 cutover.read_link_file(written("snucse_id,snucse_username,id_sub\n7,name,9001"))
+                 read_link_file(written("snucse_id,snucse_username,id_sub\n7,name,9001"))
   end
 
   def test_reads_the_columns_wherever_they_stand_and_passes_over_the_others
     assert_equal [{ row: 2, snucse_user_id: "7", username: "name", sub: "9001" }],
-                 cutover.read_link_file(written("note,id_sub,snucse_username,more,snucse_id\nx,9001,name,y,7\n"))
+                 read_link_file(written("note,id_sub,snucse_username,more,snucse_id\nx,9001,name,y,7\n"))
   end
 
   def test_takes_every_field_as_it_is_written
     assert_equal [{ row: 2, snucse_user_id: " 7", username: "na me ", sub: "9001\t" }],
-                 cutover.read_link_file(written("snucse_id,snucse_username,id_sub\n 7,na me ,9001\t\n"))
+                 read_link_file(written("snucse_id,snucse_username,id_sub\n 7,na me ,9001\t\n"))
   end
 
   def test_refuses_a_file_that_lacks_a_column
     { "snucse_id" => "snucse_username,id_sub\nname,9001\n",
       "snucse_username" => "snucse_id,id_sub\n7,9001\n",
       "id_sub" => "snucse_id,snucse_username\n7,name\n" }.each do |column, content|
-      error = assert_raises(cutover::Refused) { cutover.read_link_file(written(content)) }
+      error = assert_raises(cutover::Refused) { read_link_file(written(content)) }
       assert_equal ["the header does not have the column #{column}"], error.reasons.map(&:to_s)
     end
-    error = assert_raises(cutover::Refused) { cutover.read_delete_file(written("7,name,2016-07-02 06:34:09\n")) }
+    error = assert_raises(cutover::Refused) { read_delete_file(written("7,name,2016-07-02 06:34:09\n")) }
     assert_equal ["the header does not have the column snucse_id", "the header does not have the column username"],
                  error.reasons.map(&:to_s)
-    error = assert_raises(cutover::Refused) { cutover.read_link_file(written("Snucse_id, snucse_username,id_sub \n7,name,9001\n")) }
+    error = assert_raises(cutover::Refused) { read_link_file(written("Snucse_id, snucse_username,id_sub \n7,name,9001\n")) }
     assert_equal 3, error.reasons.size
   end
 
   def test_refuses_a_file_that_has_a_column_twice
     error = assert_raises(cutover::Refused) do
-      cutover.read_link_file(written("snucse_id,snucse_username,id_sub,snucse_id\n7,name,9001,8\n"))
+      read_link_file(written("snucse_id,snucse_username,id_sub,snucse_id\n7,name,9001,8\n"))
     end
     assert_equal ["the header has the column snucse_id 2 times"], error.reasons.map(&:to_s)
   end
 
   def test_refuses_an_empty_value
     error = assert_raises(cutover::Refused) do
-      cutover.read_link_file(written("snucse_id,snucse_username,kind,id_sub\n7,name,k,9001\n,name,k,9002\n9,,k,9003\n" \
+      read_link_file(written("snucse_id,snucse_username,kind,id_sub\n7,name,k,9001\n,name,k,9002\n9,,k,9003\n" \
                                      "10,name,k,\n11,name,,9005\n12,,,\n"))
     end
     assert_equal ["row 3: field 1 is empty", "row 4: field 2 is empty", "row 5: field 4 is empty", "row 6: field 3 is empty",
@@ -1577,7 +1577,7 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
 
   def test_refuses_a_row_that_is_not_as_long_as_the_header
     error = assert_raises(cutover::Refused) do
-      cutover.read_delete_file(written("snucse_id,username,created_at\n7,name\n8,name,2016,more\n\n9,name,2016\n\n"))
+      read_delete_file(written("snucse_id,username,created_at\n7,name\n8,name,2016,more\n\n9,name,2016\n\n"))
     end
     assert_equal ["row 2: the row has 2 field(s) and the header has 3", "row 3: the row has 4 field(s) and the header has 3",
                   "row 4: the row is empty", "row 6: the row is empty"], error.reasons.map(&:to_s)
@@ -1586,12 +1586,12 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
 
   def test_refuses_a_file_that_quotes
     error = assert_raises(cutover::Refused) do
-      cutover.read_delete_file(written("snucse_id,username,created_at\n7,\"na,me\",2016\n8,na\"me,2016\n9,name,2016\n"))
+      read_delete_file(written("snucse_id,username,created_at\n7,\"na,me\",2016\n8,na\"me,2016\n9,name,2016\n"))
     end
     assert_equal ["row 2: the row quotes, which this run does not read", "row 3: the row quotes, which this run does not read"],
                  error.reasons.map(&:to_s)
     error = assert_raises(cutover::Refused) do
-      cutover.read_delete_file(written("\"snucse_id\",\"username\",\"created_at\"\n7,name,2016\n"))
+      read_delete_file(written("\"snucse_id\",\"username\",\"created_at\"\n7,name,2016\n"))
     end
     assert_equal ["row 1: the row quotes, which this run does not read"], error.reasons.map(&:to_s)
   end
@@ -1603,25 +1603,25 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
       written("snucse_id,username,created_at\n7,\xFF\xFE,2016\n".b) => "the file is not UTF-8",
       File.join(Dir.tmpdir, "cutover-no-such-file.csv") => "the file cannot be read (Errno::ENOENT)",
       Dir.tmpdir => "the file cannot be read (Errno::EISDIR)" }.each do |path, reason|
-      error = assert_raises(cutover::Refused, reason) { cutover.read_delete_file(path) }
+      error = assert_raises(cutover::Refused, reason) { read_delete_file(path) }
       assert_equal [reason], error.reasons.map(&:to_s)
     end
     [nil, ""].each do |path|
-      error = assert_raises(cutover::Refused) { cutover.read_link_file(path) }
+      error = assert_raises(cutover::Refused) { read_link_file(path) }
       assert_equal ["no file is named"], error.reasons.map(&:to_s)
     end
   end
 
   def test_reasons_about_a_file_repeat_nothing_it_holds
     content = "Headname,Secondhead\nSecretname,비밀이름,2016-12345\nOthername,\"quoted\"\n,Emptyname\n"
-    error = assert_raises(cutover::Refused) { cutover.read_delete_file(written(content)) }
+    error = assert_raises(cutover::Refused) { read_delete_file(written(content)) }
     printed = [error.message, *error.reasons.map(&:to_s)].join("\n")
     %w[Headname Secondhead Secretname 비밀이름 2016-12345 Othername quoted Emptyname].each do |held|
       assert_not_includes printed, held
     end
 
     error = assert_raises(cutover::Refused) do
-      cutover.read_delete_file(written("snucse_id,username\nSecretname,비밀이름,2016-12345\nOthername,\"quoted\"\n,Emptyname\n"))
+      read_delete_file(written("snucse_id,username\nSecretname,비밀이름,2016-12345\nOthername,\"quoted\"\n,Emptyname\n"))
     end
     assert_equal 3, error.reasons.size
     printed = [error.message, *error.reasons.map(&:to_s)].join("\n")

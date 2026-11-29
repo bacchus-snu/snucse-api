@@ -1544,7 +1544,7 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_empty response.body
     assert_equal "no-store", response.headers["Cache-Control"]
     api_key = ApiKey.find_by!(access_token: token)
-    assert api_key.revoked?
+    assert_not_nil api_key.revoked_at
     assert_in_delta Time.current.to_f, api_key.revoked_at.to_f, 10
     assert kept.reload.usable?, "only the presented key is revoked"
     assert api_keys(:admin_key).reload.usable?
@@ -1584,7 +1584,7 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     delete SESSION, headers: authorized(api_keys(:other_key).access_token)
 
     assert_response :no_content
-    assert api_keys(:other_key).reload.revoked?
+    assert_not_nil api_keys(:other_key).reload.revoked_at
   end
 
   # --- logging ------------------------------------------------------------

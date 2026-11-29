@@ -9,6 +9,7 @@
 #   frontend_callback_url  Page of the SPA that receives the one-time ticket (or the error) in the URL fragment.
 #
 # Development and test environments need their own sections with the same keys.
+# A sign-in completes only when the browser reaches the API over HTTPS: its cookies are Secure and __Host- prefixed.
 production:
   issuer: https://id.snucse.org/o
   client_id: snucse

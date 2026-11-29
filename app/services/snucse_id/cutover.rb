@@ -65,14 +65,6 @@ module SnucseId
         Sheet.rows(bytes, DELETE_COLUMNS)
       end
 
-      def read_link_file(path)
-        link_rows(read_file(path))
-      end
-
-      def read_delete_file(path)
-        delete_rows(read_file(path))
-      end
-
       # Writes to each account of `rows` the subject it signs in by. A row is
       # a Hash of :snucse_user_id, :username, :sub and, to name it in a
       # reason, its number as :row.

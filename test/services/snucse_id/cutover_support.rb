@@ -55,6 +55,15 @@ module CutoverSupport
     users.each_with_index.map { |user, index| { row: index + 2, snucse_user_id: user.id, username: user.username } }
   end
 
+  # The rows of a file, read as the tasks read them.
+  def read_link_file(path)
+    cutover.link_rows(cutover.read_file(path))
+  end
+
+  def read_delete_file(path)
+    cutover.delete_rows(cutover.read_file(path))
+  end
+
   def link_file(*pairs, line_end: "\r\n")
     header = "snucse_id,snucse_username,snucse_level,id_sub,id_username,kind,id_active,passes_gate,id_has_email,in_major"
     lines = pairs.map { |user, sub| "#{user.id},#{user.username},#{user.level},#{sub},#{user.username},consistent,t,t,t,t" }

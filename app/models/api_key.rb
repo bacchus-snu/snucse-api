@@ -7,10 +7,6 @@ class ApiKey < ApplicationRecord
   # A key without an expiry is never usable.
   scope :usable, -> { where(revoked_at: nil).where("api_keys.expires_at > ?", Time.current) }
 
-  def revoked?
-    self.revoked_at != nil
-  end
-
   def usable?
     revoked_at.nil? && !expires_at.nil? && expires_at.future?
   end

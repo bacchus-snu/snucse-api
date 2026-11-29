@@ -12,10 +12,6 @@ module SnucseId
       BYTE_ORDER_MARK = "\uFEFF".freeze
 
       class << self
-        def read(path, columns)
-          rows(bytes(path), columns)
-        end
-
         # The bytes of the file, read once: what is told of the file and what
         # is read from it are then the same bytes.
         def bytes(path)

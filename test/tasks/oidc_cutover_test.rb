@@ -426,7 +426,7 @@ class OidcCutoverTasksTest < ActiveSupport::TestCase
   def delete_and_die(path, activated)
     $redis.define_singleton_method(:del) { |*| raise Died }
     assert_raises(Died) do
-      cutover.delete_accounts!(rows: cutover.read_delete_file(path), apply: true, activated: activated)
+      cutover.delete_accounts!(rows: read_delete_file(path), apply: true, activated: activated)
     end
   ensure
     $redis.singleton_class.send(:remove_method, :del)
