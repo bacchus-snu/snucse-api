@@ -1,5 +1,6 @@
 class Api::V1::UsersController < Api::V1::ApiController
   include PasswordSync
+  BOOLEAN = ActiveModel::Type::Boolean.new
   skip_before_action :check_api_key, only: [:sign_in, :sign_up]
   skip_before_action :check_user_level
   api! "인증 후 access token을 전달한다."
@@ -71,13 +72,15 @@ class Api::V1::UsersController < Api::V1::ApiController
     end
   end
 
-  api! "로그인한 사용자의 정보를 전달한다."
+  api! "로그인한 사용자의 정보를 전달한다. 이름, 학번, 이메일은 SNUCSE ID의 값이며 없으면 null이다."
   example <<-EOS
   {
     "id": 1,
     "level": 2,
     "name": "사용자",
     "username": "username",
+    "bsNumber": "2020-12345",
+    "email": "user@snu.ac.kr",
     "profileImageUri": "https://www.snucse.org/files/profile_images/default",
     "renderingMode": "text"
   }
@@ -96,27 +99,34 @@ class Api::V1::UsersController < Api::V1::ApiController
     render json: {}
   end
 
-  api! "로그인한 사용자의 정보를 변경한다."
-  param :birthday, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, desc: "생년월일", required: false
-  param :bsNumber, /^[0-9]{4}-[0-9]{5}$/, desc: "학번", required: false
-  param :email, String, desc: "이메일", required: false
-  param :phoneNumber, /^[0-9]{2,3}-[0-9]{3,4}-[0-9]{4}$/, desc: "전화번호", required: false
-  param :isBirthdayPublic, TrueClass, desc: "생년월일 공개 여부", required: false
-  param :isEmailPublic, TrueClass, desc: "이메일 공개 여부", required: false
-  param :isPhoneNumberPublic, TrueClass, desc: "전화번호 공개 여부", required: false
+  api! "로그인한 사용자의 정보를 변경한다. 학번과 이메일은 SNUCSE ID의 값이라 보내도 무시한다."
+  param :birthday, /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, desc: "생년월일", required: false
+  param :phoneNumber, /\A[0-9]{2,3}-[0-9]{3,4}-[0-9]{4}\z/, desc: "전화번호", required: false
+  param :isBirthdayPublic, :bool, desc: "생년월일 공개 여부", required: false
+  param :isEmailPublic, :bool, desc: "이메일 공개 여부", required: false
+  param :isPhoneNumberPublic, :bool, desc: "전화번호 공개 여부", required: false
+  error code: 400, desc: "생년월일이 실제 날짜가 아닌 경우"
   def update
-    @user.birthday = params[:birthday] if params[:birthday]
-    @user.is_birthday_public = params[:isBirthdayPublic] if params[:isBirthdayPublic]
-    is_email_public = if params[:isEmailPublic].nil? then nil else params[:isEmailPublic].to_s == "true" end
-    is_phone_number_public = if params[:isPhoneNumberPublic].nil? then nil else params[:isPhoneNumberPublic].to_s == "true" end
-    @user.set_information(
-      bs_number: params[:bsNumber],
-      email: params[:email],
-      is_email_public: is_email_public,
-      phone_number: params[:phoneNumber],
-      is_phone_number_public: is_phone_number_public
-    )
-    @user.save
+    birthday = begin
+      Date.iso8601(params[:birthday]) if params[:birthday]
+    rescue ArgumentError
+      return render json: { errors: { birthday: "invalid" } }, status: :bad_request
+    end
+    is_birthday_public = switch(:isBirthdayPublic)
+    is_email_public = switch(:isEmailPublic)
+    is_phone_number_public = switch(:isPhoneNumberPublic)
+    # The sign-in rewrites the student number and email in the same column, so
+    # the account is read again under the lock.
+    @user.with_lock do
+      @user.birthday = birthday if birthday
+      @user.is_birthday_public = is_birthday_public unless is_birthday_public.nil?
+      @user.set_information(
+        phone_number: params[:phoneNumber],
+        is_email_public: is_email_public,
+        is_phone_number_public: is_phone_number_public
+      )
+      @user.save!
+    end
     render json: {}
   end
 
@@ -146,5 +156,12 @@ class Api::V1::UsersController < Api::V1::ApiController
     # TODO: 음력 생일 고려하기
     date = params[:date].to_date rescue Date.today
     @users = User.where(is_birthday_public: true, is_birthday_lunar: false).where("MONTH(birthday) = ? and DAYOFMONTH(birthday) = ?", date.month, date.day)
+  end
+
+  private
+
+  # nil when the switch is absent, so that the stored value is kept.
+  def switch(name)
+    BOOLEAN.cast(params[name])
   end
 end

@@ -95,10 +95,7 @@ class Api::V1::AuthController < Api::V1::ApiController
   api! "로그아웃한다. 요청에 사용한 access token을 폐기한다."
   error code: 401, desc: "유효하지 않거나 폐기되었거나 만료된 access token인 경우"
   def destroy_session
-    api_key = authenticate_with_http_token { |token, _options| ApiKey.usable.find_by(access_token: token) }
-    return render_unauthorized if api_key.nil?
-
-    api_key.revoke!
+    @api_key.revoke!
     head :no_content
   end
 

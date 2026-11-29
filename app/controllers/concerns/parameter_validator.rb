@@ -84,27 +84,6 @@ module ParameterValidator
       "Must be #{@type}."
     end
   end
-  class BooleanValidator < Apipie::Validator::BaseValidator
-    def initialize(param_description, argument)
-      super(param_description)
-      @type = argument
-    end
-
-    def validate(value)
-      return false if value.nil?
-      ["true", "false"].include? value.to_s
-    end
-
-    def self.build(param_description, argument, options, block)
-      if argument == TrueClass
-        self.new(param_description, argument)
-      end
-    end
-
-    def description
-      "Must be #{@type}."
-    end
-  end
   class FileValidator < Apipie::Validator::BaseValidator
     def initialize(param_description, argument)
       super(param_description)
