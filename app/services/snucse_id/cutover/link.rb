@@ -43,8 +43,7 @@ module SnucseId
       end
 
       def subject?(sub)
-        sub.is_a?(String) && sub.valid_encoding? && sub.match?(SUBJECT) &&
-          sub.length <= User.columns_hash["id_sub"].limit
+        sub.is_a?(String) && sub.valid_encoding? && sub.match?(SUBJECT) && User.fits_column?("id_sub", sub)
       end
 
       # An account takes the subject of its row when it has none and nobody

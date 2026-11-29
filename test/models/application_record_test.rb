@@ -12,7 +12,7 @@ class ApplicationRecordTest < ActiveSupport::TestCase
   }.freeze
   OTHER_COLUMNS = { "latin" => "VARCHAR(255) CHARACTER SET latin1", "number" => "INT" }.freeze
   SAMPLES = [
-    "", "abc", "abc ", "새내기", "abc�", "abc￿", "abc\u{10000}", "\u{1F600}", "a\u{1F600}b",
+    "", "abc", "abc ", "새내기", "abc\uFFFD", "abc\uFFFF", "abc\u{10000}", "\u{1F600}", "a\u{1F600}b",
     "a" * 255, "a" * 256, "가" * 85, "가" * 86, "가" * 255, "가" * 256,
     "\u{1F600}" * 63, "\u{1F600}" * 64, "\u{1F600}" * 255, "\u{1F600}" * 256,
     "새내기".b, "abc\u{1F600}".b, "abc\xFF", "abc\xFF".b, "\xF0\x9F".b
@@ -43,7 +43,7 @@ class ApplicationRecordTest < ActiveSupport::TestCase
     false
   end
 
-  def test_a_text_fits_a_column_exactly_when_the_column_stores_it_unchanged
+  def assert_fits_exactly_what_each_column_stores_unchanged
     COLUMNS.each_key do |column|
       fitting = SAMPLES.select { |value| stored_unchanged?(column, value) }
 
@@ -55,9 +55,36 @@ class ApplicationRecordTest < ActiveSupport::TestCase
     end
   end
 
+  def test_a_text_fits_a_column_exactly_when_the_column_stores_it_unchanged
+    assert_fits_exactly_what_each_column_stores_unchanged
+  end
+
+  # A connection of three-byte UTF-8 carries nothing beyond U+FFFF, whatever
+  # the column holds. SET NAMES lasts for the session, past the test's
+  # transaction, so the character sets of the connection are put back.
+  def test_over_a_three_byte_connection_a_four_byte_column_holds_nothing_beyond_u_ffff
+    connection = Text.lease_connection
+    names = connection.select_rows("SELECT @@character_set_client, @@character_set_results, @@collation_connection").first
+    connection.execute("SET NAMES utf8mb3")
+
+    %w[four four_text].each do |column|
+      assert Text.fits_column?(column, "새내기\uFFFF"), column
+      ["abc\u{10000}", "\u{1F600}", "abc\u{1F600}".b].each do |value|
+        assert_not Text.fits_column?(column, value), "#{column}: #{value.inspect}"
+      end
+    end
+    assert_fits_exactly_what_each_column_stores_unchanged
+  ensure
+    if names
+      client, results, collation = names.map { |name| connection.quote(name) }
+      connection.execute("SET character_set_client = #{client}, character_set_results = #{results}, " \
+                         "collation_connection = #{collation}")
+    end
+  end
+
   def test_no_character_beyond_u_ffff_fits_a_three_byte_column
     %w[three three_text].each do |column|
-      assert Text.fits_column?(column, "새내기￿"), column
+      assert Text.fits_column?(column, "새내기\uFFFF"), column
       ["abc\u{10000}", "\u{1F600}", "a\u{1F600}b", "\u{10FFFF}", "abc\u{1F600}".b].each do |value|
         assert_not Text.fits_column?(column, value), "#{column}: #{value.inspect}"
       end

@@ -403,7 +403,7 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
   def test_sync_takes_a_value_three_byte_columns_cannot_hold_as_absent
     user = users(:admin)
     beyond = { "name" => "새이름\u{1F600}", "student_id" => "2020-\u{10000}", "email" => "new\u{1F600}@snu.ac.kr" }
-    held = { "name" => "새이름￿", "student_id" => "2020-54321", "email" => "new@snu.ac.kr" }
+    held = { "name" => "새이름\uFFFF", "student_id" => "2020-54321", "email" => "new@snu.ac.kr" }
 
     with_three_byte_tables(User, Profile) do
       beyond.each_key do |claim|

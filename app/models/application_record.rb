@@ -6,6 +6,7 @@ class ApplicationRecord < ActiveRecord::Base
   FOUR_BYTE_UTF8 = "utf8mb4".freeze
   THREE_BYTE_UTF8 = %w[utf8mb3 utf8].freeze
   BEYOND_THREE_BYTES = /[\u{10000}-\u{10FFFF}]/
+  private_constant :FOUR_BYTE_UTF8, :THREE_BYTE_UTF8, :BEYOND_THREE_BYTES
 
   # Whether a statement can write `value` to the column `name` as it is, and
   # compare the column with it. MySQL refuses to write any other text, and
