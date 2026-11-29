@@ -109,4 +109,13 @@ class Api::V1::CommentsControllerTest < ActionController::TestCase
     assert_response :success
     assert Comment.where(id: comment_id).empty?
   end
+
+  test "[comments#recommend] first recommendation succeeds" do
+    set_access_token
+    comment_id = Comment.last.id
+    post :recommend, params: {id: comment_id}, format: :json
+    assert_response :success
+    post :recommend, params: {id: comment_id}, format: :json
+    assert_response :bad_request
+  end
 end

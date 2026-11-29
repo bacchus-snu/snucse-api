@@ -169,4 +169,13 @@ class Api::V1::ArticlesControllerTest < ActionController::TestCase
     assert_response :success
     assert Article.where(id: article_id).empty?
   end
+
+  test "[articles#recommend] first recommendation succeeds" do
+    set_access_token
+    article_id = Article.last.id
+    post :recommend, params: {id: article_id}, format: :json
+    assert_response :success
+    post :recommend, params: {id: article_id}, format: :json
+    assert_response :bad_request
+  end
 end

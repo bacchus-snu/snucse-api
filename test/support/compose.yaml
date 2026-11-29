@@ -1,0 +1,60 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: snucse-test
+    command:
+      - --innodb-buffer-pool-size=128M
+      - --innodb-flush-log-at-trx-commit=0
+      - --performance-schema=OFF
+      - --skip-log-bin
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 15s
+
+  app:
+    image: ruby:4.0
+    user: "${DOCKER_TEST_UID:-1000}:${DOCKER_TEST_GID:-1000}"
+    working_dir: /app
+    environment:
+      RAILS_ENV: test
+      HOME: /tmp
+    volumes:
+      - ../..:/app
+      - gems:/usr/local/bundle
+    mem_limit: 2g
+
+volumes:
+  gems:
+    external: true
+    name: snucse-api-test-gems

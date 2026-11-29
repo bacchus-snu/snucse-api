@@ -1,0 +1,9 @@
+# managed by bin/docker-test
+test:
+  adapter: mysql2
+  encoding: utf8mb4
+  host: mysql
+  username: root
+  password: snucse-test
+  database: snucse_test
+  pool: 5

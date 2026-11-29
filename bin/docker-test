@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs the test suite against a disposable MySQL, Valkey and Elasticsearch stack.
+#
+#   bin/docker-test [test files...]   run the given files, or the whole suite
+#   bin/docker-test --down            remove the stack and its data
+#
+# The stack stays up between runs; the gem cache volume survives --down.
+# config/*.yml named in test/support/config are overwritten only when they
+# carry the marker line this script writes, so a hand-made config is never lost.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+marker='# managed by bin/docker-test'
+project="snucse-api-test-$(printf %s "$root" | sha1sum | cut -c1-8)"
+gems=snucse-api-test-gems
+
+DOCKER_TEST_UID=$(id -u)
+DOCKER_TEST_GID=$(id -g)
+export DOCKER_TEST_UID DOCKER_TEST_GID
+compose=(docker compose -p "$project" -f "$root/test/support/compose.yaml")
+
+mkdir -p "$root/tmp"
+exec 9>"$root/tmp/docker-test.lock"
+flock 9
+
+if [[ ${1:-} == --down ]]; then
+  "${compose[@]}" down --volumes --remove-orphans
+  exit
+fi
+
+for src in "$root"/test/support/config/*.yml; do
+  dst="$root/config/$(basename "$src")"
+  if [[ -e $dst && $(head -n 1 "$dst") != "$marker" ]]; then
+    echo "bin/docker-test: $dst exists and is not managed by this script; move it aside and re-run" >&2
+    exit 1
+  fi
+done
+cp "$root"/test/support/config/*.yml "$root/config/"
+
+docker volume create "$gems" > /dev/null
+"${compose[@]}" up --detach --wait mysql valkey elasticsearch
+exec "${compose[@]}" run --rm -T app sh -ec '
+  bundle install --jobs 4
+  bin/rails db:create db:migrate
+  exec bin/rails test "$@"
+' docker-test "$@"

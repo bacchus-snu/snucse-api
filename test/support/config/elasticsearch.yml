@@ -1,0 +1,3 @@
+# managed by bin/docker-test
+test:
+  host: "http://elasticsearch:9200/"

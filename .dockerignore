@@ -4,6 +4,7 @@ config/database.yml
 config/elasticsearch.yml
 config/redis.yml
 config/secrets.yml
+config/oidc.yml
 log
 tmp
 vendor/bundle

@@ -1,0 +1,5 @@
+# managed by bin/docker-test
+test:
+  host: valkey
+  port: 6379
+  db: 1

@@ -1,0 +1,7 @@
+# managed by bin/docker-test
+test:
+  issuer: https://idp.test/o
+  client_id: snucse
+  client_secret: test-client-secret
+  redirect_uri: https://www.snucse.org/api/v1/auth/oidc/callback
+  frontend_callback_url: https://www.snucse.org/login/callback
