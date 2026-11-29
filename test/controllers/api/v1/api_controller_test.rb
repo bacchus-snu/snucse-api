@@ -112,6 +112,21 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
     assert_equal unknown, refusal(key.access_token)
   end
 
+  def test_api_key_and_user_are_set_exactly_when_the_request_is_authenticated
+    get ME, headers: authorized(api_keys(:admin_key).access_token)
+    assert_response :success
+    assert_equal api_keys(:admin_key), controller.instance_variable_get(:@api_key)
+    assert_equal users(:admin), controller.instance_variable_get(:@user)
+
+    unusable_tokens.each do |kind, token|
+      get ME, headers: authorized(token)
+
+      assert_response :unauthorized, kind.to_s
+      assert_nil controller.instance_variable_get(:@api_key), kind.to_s
+      assert_nil controller.instance_variable_get(:@user), kind.to_s
+    end
+  end
+
   # The column compares as its collation does, which takes another case or
   # accent of a token for the token.
   def test_token_spelled_differently_is_refused_like_an_unknown_one

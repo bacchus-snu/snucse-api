@@ -4,8 +4,8 @@ class Api::V1::ActivitiesController < Api::V1::ApiController
   param :profileId, String, desc: "특정 프로필의 활동만 보고 싶은 경우 설정", required: false
   param :filterType, ["Article", "Profile", "Comment", "ProfileComment", "ArticleTag", "ProfileTag", "ImageTag", "TagRelation"], desc: "특정 종류의 활동만 보고 싶은 경우 설정", required: false
   param :filterAction, ["create", "update"], desc: "특정 동작의 활동만 보고 싶은 경우 설정", required: false
-  param :page, Integer, desc: "결과 페이지의 번호, 기본값은 1", required: false
-  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10", required: false
+  param :page, Integer, desc: "결과 페이지의 번호, 기본값은 1", required: false, range: ParameterValidator::PAGE
+  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10", required: false, range: ParameterValidator::LIMIT
   example <<-EOS
   {
     "count": 123,

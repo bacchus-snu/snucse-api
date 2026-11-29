@@ -15,9 +15,9 @@ class Api::V1::MessagesController < Api::V1::ApiController
   DEFAULT_LIMIT = 10
   api! "쪽지 목록을 전달한다."
   param :contactId, String, desc: "쪽지를 주고받은 상대방의 username", required: true
-  param :sinceId, Integer, desc: "설정된 경우 ID가 이 값보다 큰 결과만 보낸다.", required: false
-  param :maxId, Integer, desc: "설정된 경우 ID가 이 값 이하인 결과만 보낸다.", required: false
-  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10이다.", required: false
+  param :sinceId, Integer, desc: "설정된 경우 ID가 이 값보다 큰 결과만 보낸다.", required: false, range: ParameterValidator::ID
+  param :maxId, Integer, desc: "설정된 경우 ID가 이 값 이하인 결과만 보낸다.", required: false, range: ParameterValidator::ID
+  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10이다.", required: false, range: ParameterValidator::LIMIT
   example <<-EOS
   {
     "contact": {

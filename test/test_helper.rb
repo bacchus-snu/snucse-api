@@ -1,5 +1,7 @@
 ENV['RAILS_ENV'] ||= 'test'
 require File.expand_path('../../config/environment', __FILE__)
+# Taken before any test can load the module by reference.
+VALIDATORS_REGISTERED_AT_BOOT = Object.autoload?(:ParameterValidator).nil?
 require 'rails/test_help'
 
 class ActiveSupport::TestCase

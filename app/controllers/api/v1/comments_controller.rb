@@ -3,7 +3,7 @@ class Api::V1::CommentsController < Api::V1::ApiController
   skip_before_action :check_user_level
 
   api! "댓글 목록을 전달한다."
-  param :articleId, Integer, desc: "댓글 목록을 가져올 글의 ID", required: true
+  param :articleId, Integer, desc: "댓글 목록을 가져올 글의 ID", required: true, range: ParameterValidator::ID
   example <<-EOS
   {
     "comments": [
@@ -24,7 +24,7 @@ class Api::V1::CommentsController < Api::V1::ApiController
   end
 
   api! "댓댓글 목록을 전달한다."
-  param :parentCommentId, Integer, desc: "부모 댓글의 ID", required: true
+  param :parentCommentId, Integer, desc: "부모 댓글의 ID", required: true, range: ParameterValidator::ID
   example <<-EOS
   {
     "comments": [
@@ -64,16 +64,17 @@ class Api::V1::CommentsController < Api::V1::ApiController
   end
 
   api! "댓글을 생성한다."
-  param :articleId, Integer, desc: "댓글이 작성되는 글의 ID", required: true
-  param :parentCommentId, Integer, desc: "댓댓글인 경우, 부모 댓글의 ID", required: false
+  param :articleId, Integer, desc: "댓글이 작성되는 글의 ID", required: true, range: ParameterValidator::ID
+  param :parentCommentId, Integer, desc: "댓댓글인 경우, 부모 댓글의 ID", required: false, range: ParameterValidator::ID
   param :content, String, desc: "댓글 내용", required: true, empty: false
   def create
     article = Article.find(params[:articleId])
     check_article(article)
+    parent = Comment.find(params[:parentCommentId]) if params[:parentCommentId]
     @comment = Comment.new(
       writer_id: @user.id,
       article_id: params[:articleId],
-      parent_comment_id: params[:parentCommentId],
+      parent_comment_id: parent&.id,
       content: params[:content]
     )
     if @comment.save

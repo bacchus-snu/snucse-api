@@ -17,7 +17,7 @@ class Api::V1::ProfilesController < Api::V1::ApiController
   DEFAULT_LIMIT = 10
   api! "특정 문자열로 시작하는 프로필 목록을 전달한다."
   param :prefix, String, desc: "검색 대상 문자열", required: true
-  param :limit, Integer, desc: "검색 결과의 최대 개수, 기본값은 10", required: false
+  param :limit, Integer, desc: "검색 결과의 최대 개수, 기본값은 10", required: false, range: ParameterValidator::LIMIT
   def autocomplete
     limit = params[:limit] || DEFAULT_LIMIT
     @profiles = Profile.where("name like ?", "#{params[:prefix]}%").limit(limit)
@@ -79,7 +79,7 @@ class Api::V1::ProfilesController < Api::V1::ApiController
   end
 
   api! "프로필을 생성한다."
-  param :id, /^[A-Za-z_][A-Za-z0-9_]*$/, desc: "주소 등에서 쓰일 프로필의 식별자", required: true
+  param :id, /\A[A-Za-z_][A-Za-z0-9_]*\z/, desc: "주소 등에서 쓰일 프로필의 식별자", required: true
   param :name, String, desc: "프로필의 이름", required: true, empty: false
   param :description, String, desc: "프로필 대문에 표시될 내용", required: true, empty: false
   param :renderingMode, ["text", "md", "html"], desc: "프로필 대문 렌더링 모드(텍스트/markdown/html)", required: true, empty: false

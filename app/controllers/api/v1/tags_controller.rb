@@ -16,7 +16,7 @@ class Api::V1::TagsController < Api::V1::ApiController
   end
 
   api! "최근에 등록된 태그 목록을 전달한다."
-  param :offset, Integer, desc: "태그 등록 내역을 검색할 날짜 수, 기본값은 7", required: false
+  param :offset, Integer, desc: "태그 등록 내역을 검색할 날짜 수, 기본값은 7", required: false, range: ParameterValidator::DAYS
   example <<-EOS
   {
     "tags": [

@@ -23,8 +23,14 @@ class FilesController < ApplicationController
 
   api! "구 스누씨 형식 URL로 된 파일을 조회한다."
   def show_legacy
-    legacy_object = LegacyObject.find_by_uid(params[:uid])
-    head :not_found if legacy_object.nil? or legacy_object.target_type != "Attachment"
-    send_file(legacy_object.target.file.current_path, disposition: "inline")
+    uid = params[:uid]
+    return head :not_found unless uid.is_a?(String) && uid.match?(/\A[0-9]+\z/)
+
+    legacy_object = LegacyObject.find_by_uid(uid)
+    attachment = legacy_object.target if legacy_object&.target_type == "Attachment"
+    path = attachment&.file&.current_path
+    return head :not_found if path.nil?
+
+    send_file(path, disposition: "inline")
   end
 end

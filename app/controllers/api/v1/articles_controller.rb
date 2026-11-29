@@ -5,9 +5,9 @@ class Api::V1::ArticlesController < Api::V1::ApiController
   DEFAULT_LIMIT = 10
   api! "글 목록을 전달한다."
   param :profileId, String, desc: "설정된 경우 특정 프로필의 글만 전달한다.", required: false
-  param :sinceId, Integer, desc: "설정된 경우 ID가 이 값보다 큰 결과만 보낸다.", required: false
-  param :maxId, Integer, desc: "설정된 경우 ID가 이 값 이하인 결과만 보낸다.", required: false
-  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10이다.", required: false
+  param :sinceId, Integer, desc: "설정된 경우 ID가 이 값보다 큰 결과만 보낸다.", required: false, range: ParameterValidator::ID
+  param :maxId, Integer, desc: "설정된 경우 ID가 이 값 이하인 결과만 보낸다.", required: false, range: ParameterValidator::ID
+  param :limit, Integer, desc: "결과의 최대 개수, 기본값은 10이다.", required: false, range: ParameterValidator::LIMIT
   example <<-EOS
   {
     "articles": [
@@ -190,12 +190,12 @@ class Api::V1::ArticlesController < Api::V1::ApiController
   end
 
   api! "글에 첨부된 이미지에 태그를 추가한다."
-  param :attachmentId, Integer, desc: "태그를 추가할 첨부파일의 ID", required: true
+  param :attachmentId, Integer, desc: "태그를 추가할 첨부파일의 ID", required: true, range: ParameterValidator::ID
   param :tag, String, desc: "추가할 태그", required: true, empty: false
-  param :left, Float, desc: "태그 시작 지점의 왼쪽 위치 (in %)", required: true
-  param :top, Float, desc: "태그 시작 지점의 위쪽 위치 (in %)", required: true
-  param :width, Float, desc: "태그 영역의 너비 (in %)", required: true
-  param :height, Float, desc: "태그 영역의 높이 (in %)", required: true
+  param :left, Float, desc: "태그 시작 지점의 왼쪽 위치 (in %)", required: true, range: ParameterValidator::PERCENT
+  param :top, Float, desc: "태그 시작 지점의 위쪽 위치 (in %)", required: true, range: ParameterValidator::PERCENT
+  param :width, Float, desc: "태그 영역의 너비 (in %)", required: true, range: ParameterValidator::PERCENT
+  param :height, Float, desc: "태그 영역의 높이 (in %)", required: true, range: ParameterValidator::PERCENT
   def add_image_tag
     @article = Article.find params[:id]
     check_article(@article)
@@ -223,7 +223,7 @@ class Api::V1::ArticlesController < Api::V1::ApiController
   end
 
   api! "글에 첨부된 이미지에서 태그를 삭제한다."
-  param :attachmentId, Integer, desc: "태그를 삭제할 첨부파일의 ID", required: true
+  param :attachmentId, Integer, desc: "태그를 삭제할 첨부파일의 ID", required: true, range: ParameterValidator::ID
   param :tag, String, desc: "삭제할 태그", required: true, empty: false
   error code: 200, desc: "태그가 이미 삭제된 경우 (오류상황이지만 정상상황과 마찬가지로 클라이언트에서 해당 태그가 삭제되면 되는 상황이므로 200을 리턴)"
   def destroy_image_tag

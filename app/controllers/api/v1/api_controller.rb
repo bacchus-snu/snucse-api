@@ -1,23 +1,20 @@
 class Api::V1::ApiController < ApplicationController
   include ActionController::HttpAuthentication::Token::ControllerMethods
-  extend ParameterValidator
   before_action :check_api_key, :check_user_level
 
   # An expired, revoked or unknown token, or one of a user who is gone, gets
-  # the same answer; the client signs in again on a 401. The key that was
-  # presented stays in @api_key.
+  # the same answer; the client signs in again on a 401. @api_key and @user are
+  # set exactly when the request is authenticated.
   def check_api_key
     authenticate_or_request_with_http_token do |token, options|
       api_key = ApiKey.find_by(access_token: token)
       # The column compares as its collation does, so another case or accent of
       # a token finds its key; only the exact bytes are the token.
-      if api_key&.usable? && ActiveSupport::SecurityUtils.secure_compare(api_key.access_token, token)
-        @api_key = api_key
-        @user = api_key.user
-      end
-      render_unauthorized and return if @user.nil?
+      user = api_key.user if api_key&.usable? && ActiveSupport::SecurityUtils.secure_compare(api_key.access_token, token)
+      render_unauthorized and return if user.nil?
 
-      @user
+      @api_key = api_key
+      @user = user
     end
   end
 

@@ -40,13 +40,13 @@ class Api::V1::UsersController < Api::V1::ApiController
   end
 
   api! "회원 가입을 처리한다."
-  param :username, /^[A-Za-z][A-Za-z0-9]*$/, desc: "사용할 계정명(아이디)", required: true, empty: false
+  param :username, /\A[A-Za-z][A-Za-z0-9]*\z/, desc: "사용할 계정명(아이디)", required: true, empty: false
   param :password, String, desc: "사용할 비밀번호", required: true, empty: false
   param :name, String, desc: "사용자의 이름", required: true, empty: false
-  param :birthday, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, desc: "생년월일", required: false
-  param :bsNumber, /^[0-9]{4}-[0-9]{5}$/, desc: "학번", required: false
+  param :birthday, /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, desc: "생년월일", required: false
+  param :bsNumber, /\A[0-9]{4}-[0-9]{5}\z/, desc: "학번", required: false
   param :email, String, desc: "이메일", required: false
-  param :phoneNumber, /^[0-9]{2,3}-[0-9]{3,4}-[0-9]{4}$/, desc: "전화번호", required: false
+  param :phoneNumber, /\A[0-9]{2,3}-[0-9]{3,4}-[0-9]{4}\z/, desc: "전화번호", required: false
   error code: 400, desc: "잘못된 회원 가입 요청"
   def sign_up
     if User.where(username: params[:username]).any? or Profile.where(sid: params[:username]).any? or ReservedWord.where(word: params[:username]).any?
@@ -151,7 +151,7 @@ class Api::V1::UsersController < Api::V1::ApiController
   end
 
   api! "생일인 사용자의 목록을 전달한다."
-  param :date, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, desc: "생일인 사람의 목록을 구하는 날짜, 기본값은 오늘", required: false
+  param :date, /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, desc: "생일인 사람의 목록을 구하는 날짜, 기본값은 오늘", required: false
   def birthday
     # TODO: 음력 생일 고려하기
     date = params[:date].to_date rescue Date.today

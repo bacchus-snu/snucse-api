@@ -118,4 +118,31 @@ class Api::V1::CommentsControllerTest < ActionController::TestCase
     post :recommend, params: {id: comment_id}, format: :json
     assert_response :bad_request
   end
+
+  def test_create_reply_counts_it_on_its_parent
+    set_access_token
+    article = Article.last
+    parent = Comment.create!(writer: User.last, article: article, content: "parent")
+
+    assert_difference "Comment.count", 1 do
+      post :create, params: { articleId: article.id, parentCommentId: parent.id, content: "reply" }, format: :json
+    end
+
+    assert_response :created
+    assert_equal 1, parent.reload.reply_count
+    assert_equal parent.id, Comment.last.parent_comment_id
+  end
+
+  def test_create_reply_to_a_comment_that_does_not_exist_answers_404
+    set_access_token
+    article = Article.last
+    missing = Comment.maximum(:id).to_i + 1000
+
+    assert_no_difference ["Comment.count", "Activity.count"] do
+      post :create, params: { articleId: article.id, parentCommentId: missing, content: "reply" }, format: :json
+    end
+
+    assert_response :not_found
+    assert_equal({}, JSON.parse(@response.body))
+  end
 end

@@ -24,7 +24,7 @@ class Api::V1::ProfileCommentsController < Api::V1::ApiController
   end
 
   api! "프로필 댓댓글 목록을 전달한다."
-  param :parentCommentId, Integer, desc: "부모 댓글의 ID", required: true
+  param :parentCommentId, Integer, desc: "부모 댓글의 ID", required: true, range: ParameterValidator::ID
   example <<-EOS
   {
     "comments": [
@@ -65,15 +65,16 @@ class Api::V1::ProfileCommentsController < Api::V1::ApiController
 
   api! "프로필 댓글을 생성한다."
   param :profileId, String, desc: "댓글이 작성되는 프로필의 ID", required: true
-  param :parentCommentId, Integer, desc: "댓댓글인 경우, 부모 댓글의 ID", required: false
+  param :parentCommentId, Integer, desc: "댓댓글인 경우, 부모 댓글의 ID", required: false, range: ParameterValidator::ID
   param :content, String, desc: "댓글 내용", required: true, empty: false
   def create
     profile = Profile.find_by_sid! params[:profileId]
     check_profile(profile)
+    parent = ProfileComment.find(params[:parentCommentId]) if params[:parentCommentId]
     @profile_comment = ProfileComment.new(
       writer_id: @user.id,
       profile_id: profile.id,
-      parent_comment_id: params[:parentCommentId],
+      parent_comment_id: parent&.id,
       content: params[:content]
     )
     if @profile_comment.save

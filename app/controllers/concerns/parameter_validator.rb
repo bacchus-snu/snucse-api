@@ -1,5 +1,47 @@
 module ParameterValidator
-  extend ActiveSupport::Concern
+  # The one spelling of an integer that every consumer reads alike: a leading
+  # zero makes Integer() read octal, and a plus sign is ignored by pagination.
+  INTEGER = /\A(?:0|-?[1-9][0-9]*)\z/
+  DECIMAL = /\A[-+]?[0-9]+(\.[0-9]*)?\z/
+  # What a record id, a count, a page number, a number of days and a share in
+  # percent may be: the bounds keep the value inside what the database accepts.
+  ID = 0..2_147_483_647
+  LIMIT = 0..1000
+  PAGE = 1..1_000_000
+  DAYS = 0..3650
+  PERCENT = 0..100
+
+  # Matches all of a string that has a valid encoding; anything else does not
+  # match, where =~ and match? would raise.
+  def self.text_matches?(value, pattern)
+    value.is_a?(String) && value.valid_encoding? && value.match?(pattern)
+  end
+
+  # A declared pattern is matched against a string only, and against all of
+  # it, whatever anchors it carries.
+  class RegexpValidator < Apipie::Validator::BaseValidator
+    attr_reader :regexp
+
+    def initialize(param_description, argument)
+      super(param_description)
+      @regexp = argument
+      # A comment in an extended pattern runs to the end of its line.
+      newline = "\n" if (argument.options & Regexp::EXTENDED) != 0
+      @whole = Regexp.new("\\A(?:#{argument.source}#{newline})\\z", argument.options)
+    end
+
+    def validate(value)
+      ParameterValidator.text_matches?(value, @whole)
+    end
+
+    def self.build(param_description, argument, options, block)
+      new(param_description, argument) if argument.is_a?(Regexp)
+    end
+
+    def description
+      "Must be a string that matches the regular expression #{format_description_value("/#{@regexp.source}/")} as a whole."
+    end
+  end
   class NonemptyStringValidator < Apipie::Validator::BaseValidator
     def initialize(param_description, argument)
       super(param_description)
@@ -10,7 +52,8 @@ module ParameterValidator
     end
 
     def self.build(param_description, argument, options, block)
-      if argument == String and options[:empty] == false
+      # Apipie builds the validator of an array's item type without options.
+      if argument == String and options && options[:empty] == false
         self.new(param_description, argument)
       end
     end
@@ -19,46 +62,54 @@ module ParameterValidator
       "Must be non-empty string."
     end
   end
+  # An integer, as a number or as the digits of a string. With range: the
+  # value has to lie in it.
   class IntegerValidator < Apipie::Validator::BaseValidator
-    def initialize(param_description, argument)
+    def initialize(param_description, argument, range = nil)
       super(param_description)
       @type = argument
+      @range = range
     end
 
     def validate(value)
       return false if value.nil?
-      !!(value.to_s =~ /^[-+]?[0-9]+$/)
+      text = value.to_s
+      ParameterValidator.text_matches?(text, INTEGER) && (@range.nil? || @range.cover?(text.to_i))
     end
 
     def self.build(param_description, argument, options, block)
       if argument == Integer
-        self.new(param_description, argument)
+        self.new(param_description, argument, options && options[:range])
       end
     end
 
     def description
-      "Must be #{@type}."
+      @range ? "Must be #{@type} from #{@range.begin} to #{@range.end}." : "Must be #{@type}."
     end
   end
+  # A decimal number, as a number or as a string. With range: the value has to
+  # lie in it.
   class FloatValidator < Apipie::Validator::BaseValidator
-    def initialize(param_description, argument)
+    def initialize(param_description, argument, range = nil)
       super(param_description)
       @type = argument
+      @range = range
     end
 
     def validate(value)
       return false if value.nil?
-      !!(value.to_s =~ /^[-+]?[0-9]+(\.[0-9]*)?$/)
+      text = value.to_s
+      ParameterValidator.text_matches?(text, DECIMAL) && (@range.nil? || @range.cover?(text.to_f))
     end
 
     def self.build(param_description, argument, options, block)
       if argument == Float
-        self.new(param_description, argument)
+        self.new(param_description, argument, options && options[:range])
       end
     end
 
     def description
-      "Must be #{@type}."
+      @range ? "Must be #{@type} from #{@range.begin} to #{@range.end}." : "Must be #{@type}."
     end
   end
   class IntegerArrayValidator < Apipie::Validator::BaseValidator
@@ -70,12 +121,12 @@ module ParameterValidator
     def validate(value)
       return false unless value.is_a?(Array)
       value.all? do |v|
-        !!(v.to_s =~ /^[-+]?[0-9]+$/)
+        ParameterValidator.text_matches?(v.to_s, INTEGER)
       end
     end
 
     def self.build(param_description, argument, options, block)
-      if argument == Array and options[:of] == Integer
+      if argument == Array and options && options[:of] == Integer
         self.new(param_description, argument)
       end
     end
@@ -118,37 +169,13 @@ module ParameterValidator
     end
 
     def self.build(param_description, argument, options, block)
-      if argument == Array and options[:of] == File
+      if argument == Array and options && options[:of] == File
         self.new(param_description, argument)
       end
     end
 
     def description
       "Must be #{@type}."
-    end
-  end
-  class NestedValidator < Apipie::Validator::BaseValidator # for Rails 5 fix
-    def initialize(param_description, argument, param_group)
-      super(param_description)
-      @validator = Apipie::Validator::HashValidator.new(param_description, argument, param_group)
-      @type = argument
-    end
-
-    def validate(value)
-      value ||= []
-      return false if value.class != Array
-      value.each do |child|
-        return false unless @validator.validate(child.to_unsafe_h)
-      end
-      true
-    end
-
-    def self.build(param_description, argument, options, block)
-      self.new(param_description, block, options[:param_group]) if block.is_a?(Proc) && block.arity <= 0 && argument == Array
-    end
-
-    def description
-      "Must be an Array of nested elements"
     end
   end
 end
