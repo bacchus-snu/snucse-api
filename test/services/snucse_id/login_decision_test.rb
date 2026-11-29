@@ -1,0 +1,249 @@
+require "test_helper"
+
+class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
+  # Neither a subject nor a username: not text, blank, or not valid in its
+  # encoding.
+  NOT_A_NAME = [nil, 12345, 1.5, true, false, ["newcomer"], { "name" => "newcomer" }, "", " ", "\u3000", "\n\t",
+                "newcomer\xFF", "\xFF"].freeze
+
+  def claims(overrides = {})
+    {
+      "sub" => "9001",
+      "username" => "newcomer",
+      "name" => "새내기",
+      "groups" => ["major"],
+      "student_id" => "2026-12345",
+      "email" => "newcomer@snu.ac.kr"
+    }.merge(overrides)
+  end
+
+  def decide(overrides = {})
+    SnucseId::LoginDecision.call(claims(overrides))
+  end
+
+  def link(user, sub)
+    user.update_columns(id_sub: sub)
+    user
+  end
+
+  def group_profile(sid)
+    Profile.create!(sid: sid, name: "모임", profile_type: Profile::TYPE_GROUP, admin_id: users(:admin).id,
+                    description: "", rendering_mode: 1)
+  end
+
+  def assert_signs_in(user, result)
+    assert_equal :sign_in, result.outcome
+    assert_equal user, result.user
+    assert_nil result.reason
+  end
+
+  def assert_consent(result, message = nil)
+    assert_equal [:consent, nil, nil], [result.outcome, result.user, result.reason], message
+  end
+
+  def assert_refused(reason, result, message = nil)
+    assert_equal [:refuse, nil, reason], [result.outcome, result.user, result.reason], message
+  end
+
+  def test_linked_user_signs_in_without_group_check
+    admin = link(users(:admin), "1001")
+
+    assert_signs_in admin, decide("sub" => "1001", "groups" => [])
+    assert_signs_in admin, SnucseId::LoginDecision.call(claims("sub" => "1001").except("groups"))
+    assert_signs_in admin, decide("sub" => "1001", "groups" => "none")
+  end
+
+  def test_linked_user_is_found_by_sub_whatever_the_username_claim
+    admin = link(users(:admin), "1001")
+
+    ["admin", "other", "renamed", "Admin", "_16", "a" * 300, *NOT_A_NAME].each do |username|
+      assert_signs_in admin, decide("sub" => "1001", "username" => username)
+    end
+    assert_signs_in admin, SnucseId::LoginDecision.call(claims("sub" => "1001").except("username"))
+  end
+
+  def test_linked_associate_signs_in
+    other = link(users(:other), "1002")
+    other.update_columns(level: User::LEVEL_ASSOCIATE)
+
+    assert_signs_in other, decide("sub" => "1002", "groups" => [])
+  end
+
+  def test_barred_level_refused
+    admin = link(users(:admin), "1001")
+
+    [3, -1, 9, nil].each do |level|
+      admin.update_columns(level: level)
+
+      assert_refused "barred", decide("sub" => "1001"), "level #{level.inspect}"
+    end
+  end
+
+  def test_linked_pending_user_is_refused_and_stays_pending
+    admin = link(users(:admin), "1001")
+    admin.update_columns(level: 0)
+
+    assert_no_difference ["User.count", "Profile.count", "Follow.count"] do
+      assert_refused "barred", decide("sub" => "1001", "username" => "newcomer", "groups" => ["major"])
+    end
+    assert_equal 0, admin.reload.level
+  end
+
+  # The collation of the column holds each of these equal to the stored
+  # subject, and the unique index would not store one beside it.
+  def test_sub_that_only_the_collation_holds_equal_is_not_the_account
+    link(users(:admin), "abc1001")
+
+    ["ABC1001", "Abc1001", "abc1001\u200B", "abc1001\u0000", "\uFF41\uFF42\uFF431001", "\u00E1bc1001"].each do |sub|
+      assert User.exists?(id_sub: sub), "#{sub.inspect} was expected to compare as equal"
+      assert_refused "idp", decide("sub" => sub), sub.inspect
+    end
+  end
+
+  def test_sub_that_differs_is_another_subject
+    link(users(:admin), "abc1001")
+
+    ["abc1001 ", " abc1001", "abc1001\n", "abc1002", "abc100", "abc10011"].each do |sub|
+      assert_consent decide("sub" => sub), sub.inspect
+      assert_refused "not_major", decide("sub" => sub, "groups" => []), sub.inspect
+    end
+  end
+
+  # Handed to the query as they are, nil finds an account without a link, a
+  # number or a list of one the account whose sub reads the same, and true the
+  # account whose sub is "1".
+  def test_sub_that_is_not_text_selects_no_account
+    link(users(:admin), "1001")
+    link(users(:other), "1")
+    User.create!(username: "unlinked", level: User::LEVEL_ACTIVE)
+
+    [1001, 1, [1001], ["1"], { "sub" => "1001" }, *NOT_A_NAME].each do |sub|
+      assert_refused "idp", decide("sub" => sub), sub.inspect
+      assert_refused "idp", decide("sub" => sub, "groups" => []), sub.inspect
+    end
+    assert_refused "idp", SnucseId::LoginDecision.call(claims.except("sub"))
+  end
+
+  def test_sub_may_be_as_long_as_its_column
+    limit = User.columns_hash["id_sub"].limit
+
+    assert_consent decide("sub" => "9" * limit)
+    assert_refused "idp", decide("sub" => "9" * (limit + 1))
+  end
+
+  def test_sub_is_taken_as_it_is
+    ["9001", "user-9001", "a b", "가나다", "auth0|9001", "9001@id.snucse.org"].each do |sub|
+      assert_consent decide("sub" => sub), sub.inspect
+    end
+  end
+
+  def test_claims_must_be_a_hash
+    [nil, "9001", [["sub", "9001"]]].each do |claims|
+      assert_raises(ArgumentError) { SnucseId::LoginDecision.call(claims) }
+    end
+  end
+
+  def test_new_major_user_gets_consent
+    assert_no_difference ["User.count", "Profile.count", "Follow.count"] do
+      assert_consent decide
+    end
+    assert_consent decide("groups" => %w[undergraduate major cse])
+  end
+
+  def test_new_user_without_major_refused
+    assert_refused "not_major", decide("groups" => [])
+    assert_refused "not_major", decide("groups" => %w[undergraduate cse])
+    assert_refused "not_major", SnucseId::LoginDecision.call(claims.except("groups"))
+  end
+
+  def test_only_an_array_element_equal_to_major_counts
+    ["major", "notmajor", "major minor", nil, true, 1, { "major" => true }, { "0" => "major" },
+     ["notmajor"], ["majors"], ["Major"], ["MAJOR"], [" major"], ["major "], ["major\n"], ["major\u0000"],
+     [["major"]], [{ "major" => true }], [nil], [:major], ["major", 1], ["major", nil],
+     ["major", ["cse"]]].each do |groups|
+      assert_refused "not_major", decide("groups" => groups), groups.inspect
+    end
+  end
+
+  def test_username_that_only_accounts_hold_refuses_nothing
+    User.create!(username: "HeldMember", level: User::LEVEL_ACTIVE)
+    User.create!(username: "waiting", level: 0)
+
+    %w[HeldMember heldmember HELDMEMBER waiting Waiting].each do |username|
+      assert_consent decide("username" => username), username
+    end
+  end
+
+  def test_new_user_refused_on_profile_sid_collision
+    group_profile("Lounge")
+
+    %w[admin other _16 Lounge].each do |username|
+      assert_refused "taken", decide("username" => username), username
+    end
+  end
+
+  def test_new_user_refused_on_reserved_word
+    ReservedWord.create!(word: "settings")
+
+    assert_refused "taken", decide("username" => "settings")
+  end
+
+  # The username would be the address of a profile, and the unique index on
+  # addresses is the judge of whether two of them are the same one. In this
+  # schema it compares without regard to letter case, width or accents.
+  def test_new_user_refused_on_what_the_index_holds_equal_to_a_profile_address
+    group_profile("Lounge")
+    ReservedWord.create!(word: "settings")
+
+    ["Admin", "ADMIN", "lounge", "LOUNGE", "L\u00F3unge", "\uFF2C\uFF4F\uFF55\uFF4E\uFF47\uFF45"].each do |username|
+      assert Profile.unscoped.exists?(sid: username), "#{username} was expected to compare as equal"
+      assert_refused "taken", decide("username" => username), username
+    end
+    %w[Settings SETTINGS].each do |username|
+      assert_refused "taken", decide("username" => username), username
+    end
+  end
+
+  def test_only_the_whole_username_collides
+    group_profile("Lounge")
+    ReservedWord.create!(word: "settings")
+
+    ["adm", "admi", "admin2", "xadmin", "loung", "lounge2", "setting", "settingss", "admin ", " admin", "_1", "16"]
+      .each do |username|
+      assert_consent decide("username" => username), username.inspect
+    end
+  end
+
+  def test_username_is_taken_as_it_is
+    ["a", "new_comer", "new-comer", "new.comer", "1newcomer", "_newcomer", "new comer", " newcomer ",
+     "newcomer\n", "n\u00E9wcomer", "새내기", "new\u200Bcomer", "%", "a%", "_"].each do |username|
+      assert_consent decide("username" => username), username.inspect
+    end
+  end
+
+  def test_username_that_cannot_be_stored_is_refused
+    NOT_A_NAME.each do |username|
+      assert_refused "idp", decide("username" => username), username.inspect
+    end
+    assert_refused "idp", SnucseId::LoginDecision.call(claims.except("username"))
+  end
+
+  def test_username_may_be_as_long_as_its_columns
+    limit = [User.columns_hash["username"].limit, Profile.columns_hash["sid"].limit].min
+
+    assert_consent decide("username" => "a" * limit)
+    assert_refused "idp", decide("username" => "a" * (limit + 1))
+  end
+
+  def test_without_major_the_username_is_not_looked_at
+    [*NOT_A_NAME, "a" * 300, "admin", "_16"].each do |username|
+      assert_refused "not_major", decide("username" => username, "groups" => []), username.inspect
+    end
+  end
+
+  def test_optional_claims_play_no_part
+    assert_consent SnucseId::LoginDecision.call(claims.except("name", "student_id", "email"))
+    assert_consent decide("name" => 1, "student_id" => ["2026-12345"], "email" => { "a" => "b" })
+    assert_consent decide("name" => "\xFF", "student_id" => "\xFF", "email" => "\xFF")
+  end
+end

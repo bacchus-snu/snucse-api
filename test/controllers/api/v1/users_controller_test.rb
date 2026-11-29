@@ -15,6 +15,17 @@ class Api::V1::UsersControllerTest < ActionController::TestCase
     assert_response :bad_request
   end
 
+  test "[users#sign_up] 프로필이 없는 계정의 username으로 가입 시도하는 경우 실패" do
+    User.create!(username: "waiting", level: 0)
+
+    assert_no_difference "User.count" do
+      post :sign_up, params: {username: "waiting", password: "password", name: "대기자"}
+      assert_response :bad_request
+      post :sign_up, params: {username: "Waiting", password: "password", name: "대기자"}
+      assert_response :bad_request
+    end
+  end
+
   test "[users#sign_up] 이미 만들어진 프로필 sid로 가입 시도하는 경우 실패" do
     post :sign_up, params: {username: "_16", password: "_16", name: "16학번"}
     assert_response :bad_request
