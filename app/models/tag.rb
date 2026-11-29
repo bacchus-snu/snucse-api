@@ -1,6 +1,6 @@
 class Tag < ApplicationRecord
   include Elasticsearch::Model
-  include Elasticsearch::Model::Callbacks
+  include SearchDocument
   include SearchAll
   belongs_to :creator, class_name: 'User'
   has_many :article_tags

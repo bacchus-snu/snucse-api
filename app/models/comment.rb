@@ -2,7 +2,7 @@ class Comment < ApplicationRecord
   include LegacyPassword
   include AutoLink
   include Elasticsearch::Model
-  include Elasticsearch::Model::Callbacks
+  include SearchDocument
   include SearchAll
   belongs_to :writer, class_name: 'User'
   belongs_to :article
