@@ -40,6 +40,9 @@ module Snucse
     # Skip views, helpers and assets when generating a new resource.
     config.api_only = true
 
+    # Signed cookies only; no session store is mounted.
+    config.middleware.use ActionDispatch::Cookies
+
     config.time_zone = 'Seoul'
 
     Jbuilder.key_format camelize: :lower

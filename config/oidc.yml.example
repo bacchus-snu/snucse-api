@@ -1,0 +1,17 @@
+# SNUCSE ID (OpenID Connect) client settings. Every key is required.
+#
+#   issuer                 SNUCSE ID's issuer; compared exactly with the token's `iss`.
+#                          Discovery is read from <issuer>/.well-known/openid-configuration.
+#   client_id              Client registered at SNUCSE ID.
+#   client_secret          Its secret, sent with client_secret_basic. Keep it out of the repository
+#                          and keep it quoted, so YAML cannot turn it into a number or a boolean.
+#   redirect_uri           Registered redirect URI; the browser returns here with response_mode=form_post.
+#   frontend_callback_url  Page of the SPA that receives the one-time ticket (or the error) in the URL fragment.
+#
+# Development and test environments need their own sections with the same keys.
+production:
+  issuer: https://id.snucse.org/o
+  client_id: snucse
+  client_secret: "replace-with-the-secret-registered-at-snucse-id"
+  redirect_uri: https://www.snucse.org/api/v1/auth/oidc/callback
+  frontend_callback_url: https://www.snucse.org/login/callback
