@@ -1,5 +1,4 @@
 class User < ApplicationRecord
-  has_secure_password validations: false
   has_many :follows
   has_many :profiles, through: :follows
   has_many :favorite_articles
@@ -45,17 +44,15 @@ class User < ApplicationRecord
     entry["email"].presence if entry.is_a?(Hash)
   end
 
-  def set_information(new_information)
+  def set_information(is_email_public: nil, phone_number: nil, is_phone_number_public: nil)
     information = parsed_information
-    information["bs_number"] = new_information[:bs_number] unless new_information[:bs_number].nil?
-    email = first_entry(information["email"])
-    email["email"] = new_information[:email] unless new_information[:email].nil?
-    email["public"] = new_information[:is_email_public] unless new_information[:is_email_public].nil?
-    information["email"] = [email]
-    phone_number = first_entry(information["phone_number"])
-    phone_number["phone_number"] = new_information[:phone_number] unless new_information[:phone_number].nil?
-    phone_number["public"] = new_information[:is_phone_number_public] unless new_information[:is_phone_number_public].nil?
-    information["phone_number"] = [phone_number]
+    email_entry = first_entry(information["email"])
+    email_entry["public"] = is_email_public unless is_email_public.nil?
+    information["email"] = [email_entry]
+    phone_entry = first_entry(information["phone_number"])
+    phone_entry["phone_number"] = phone_number unless phone_number.nil?
+    phone_entry["public"] = is_phone_number_public unless is_phone_number_public.nil?
+    information["phone_number"] = [phone_entry]
     self.information = JSON.generate(information)
   end
 

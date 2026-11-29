@@ -1,54 +1,6 @@
 require 'test_helper'
 
 class Api::V1::UsersControllerTest < ActionController::TestCase
-  test "[users#sign_in] 필수 parameter가 없는 경우 실패" do
-    post :sign_in, params: {password: "password"}
-    assert_response :bad_request
-    post :sign_in, params: {username: "username"}
-    assert_response :bad_request
-  end
-
-  test "[users#sign_in] 존재하지 않는 username으로 시도하면 실패" do
-    post :sign_in, params: {username: "username", password: "password"}
-    assert_response :forbidden
-  end
-
-  test "[users#sign_in] 비밀번호가 틀리면 실패" do
-    post :sign_in, params: {username: "admin", password: "password"}
-    assert_response :forbidden
-  end
-
-  test "[users#sign_in] 성공 시 access token을 전달" do
-    assert_no_difference ["Profile.count", "Follow.count", "User.count"] do
-      post :sign_in, params: {username: "admin", password: "admin"}
-    end
-    assert_response :success
-    response = JSON.parse @response.body
-    api_key = ApiKey.where(access_token: response["accessToken"]).first
-    assert_not_nil api_key
-    assert_equal api_key.user.username, "admin"
-    assert_nil api_key.revoked_at
-    assert_equal 2, users(:admin).reload.level
-  end
-
-  # Accounts are opened only through SNUCSE ID: a pending account stays
-  # closed, and its password is not relayed.
-  test "[users#sign_in] 승인되지 않은 계정은 비밀번호가 맞아도 실패하고 아무것도 쓰지 않음" do
-    pending = User.create!(username: "waiting", name: "대기자", level: 0, password: "waiting")
-    asked = []
-    @controller.define_singleton_method(:check_password) { |username, password| asked << username; true }
-
-    assert_no_difference ["Profile.count", "Follow.count", "ApiKey.count", "User.count"] do
-      post :sign_in, params: {username: "waiting", password: "waiting"}
-    end
-
-    assert_response :forbidden
-    assert_equal({}, JSON.parse(@response.body))
-    assert_empty asked
-    assert_equal 0, pending.reload.level
-    assert_nil Profile.unscoped.find_by(sid: "waiting")
-  end
-
   # --- users#me and users#update ------------------------------------------
 
   def stored_information(user = users(:admin))

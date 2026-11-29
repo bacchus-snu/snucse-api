@@ -11,7 +11,7 @@ class UserTest < ActiveSupport::TestCase
 
   test "bs_number and email read from the information" do
     user = User.new
-    user.set_information(bs_number: "2016-12345", email: "a@snu.ac.kr", is_email_public: false)
+    user.set_identity_information(bs_number: "2016-12345", email: "a@snu.ac.kr")
 
     assert_equal "2016-12345", user.bs_number
     assert_equal "a@snu.ac.kr", user.email
@@ -40,7 +40,7 @@ class UserTest < ActiveSupport::TestCase
 
   test "bs_number and email are nil, never empty, when stored empty" do
     user = User.new
-    user.set_information(bs_number: "", email: "", is_email_public: false)
+    user.set_identity_information(bs_number: "", email: "")
 
     assert_nil user.bs_number
     assert_nil user.email
@@ -48,7 +48,7 @@ class UserTest < ActiveSupport::TestCase
 
   test "set_identity_information replaces the student number and the email" do
     user = User.new
-    user.set_information(bs_number: "2013-11111", email: "old@example.com", is_email_public: false)
+    user.set_identity_information(bs_number: "2013-11111", email: "old@example.com")
 
     user.set_identity_information(bs_number: "2016-12345", email: "a@snu.ac.kr")
 
@@ -58,7 +58,7 @@ class UserTest < ActiveSupport::TestCase
 
   test "set_identity_information empties what is given as nil" do
     user = User.new
-    user.set_information(bs_number: "2013-11111", email: "old@example.com", is_email_public: true)
+    user.set_identity_information(bs_number: "2013-11111", email: "old@example.com")
 
     user.set_identity_information(bs_number: nil, email: nil)
 
@@ -110,20 +110,32 @@ class UserTest < ActiveSupport::TestCase
     UNEXPECTED_INFORMATION.each do |stored|
       user = User.new(information: stored)
 
-      user.set_information(bs_number: "2016-12345", email: "a@snu.ac.kr", is_email_public: true,
-                           phone_number: "010-0000-0000", is_phone_number_public: false)
+      user.set_information(is_email_public: true, phone_number: "010-0000-0000", is_phone_number_public: false)
 
-      assert_equal %w[2016-12345 a@snu.ac.kr], [user.bs_number, user.email], stored.inspect
+      assert_equal [{ "public" => true }], JSON.parse(user.information)["email"], stored.inspect
       assert_equal [{ "phone_number" => "010-0000-0000", "public" => false }],
                    JSON.parse(user.information)["phone_number"], stored.inspect
     end
+  end
+
+  test "set_information refuses the student number and the email" do
+    user = User.new
+    user.set_identity_information(bs_number: "2016-12345", email: "a@snu.ac.kr")
+    stored = user.information
+
+    assert_raises(ArgumentError) { user.set_information(bs_number: "2000-00000", is_email_public: true) }
+    assert_raises(ArgumentError) { user.set_information(email: "other@example.com", is_email_public: true) }
+    assert_raises(ArgumentError) { user.set_information({ is_email_public: true }) }
+
+    assert_equal stored, user.information
+    assert_equal %w[2016-12345 a@snu.ac.kr], [user.bs_number, user.email]
   end
 
   test "set_information with nothing to set writes over information of an unexpected shape" do
     UNEXPECTED_INFORMATION.each do |stored|
       user = User.new(information: stored)
 
-      user.set_information({})
+      user.set_information
 
       assert_kind_of Hash, JSON.parse(user.information), stored.inspect
       assert_nil user.email, stored.inspect

@@ -330,8 +330,10 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
 
   def test_sync_profile_fields_overwrites_and_empties_absent_claims
     user = users(:admin)
-    user.set_information(bs_number: "2013-11111", email: "old@example.com", is_email_public: true)
+    user.set_identity_information(bs_number: "2013-11111", email: "old@example.com")
+    user.set_information(is_email_public: true)
     user.save!
+    assert_equal %w[2013-11111 old@example.com], [user.reload.bs_number, user.email]
 
     sync(user, "name" => "새이름", "student_id" => "2020-54321", "email" => "new@snu.ac.kr")
 
@@ -444,7 +446,8 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
     user = users(:admin)
 
     [true, false].each do |flag|
-      user.set_information(email: "old@example.com", is_email_public: flag)
+      user.set_identity_information(bs_number: "2013-11111", email: "old@example.com")
+      user.set_information(is_email_public: flag)
       user.save!
 
       sync(user)
@@ -495,8 +498,8 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
   # shares the column with.
   def test_sync_writes_onto_the_account_as_it_is_stored_now
     user = users(:admin)
-    user.set_information(email: "old@example.com", is_email_public: true, phone_number: "010-1111-1111",
-                         is_phone_number_public: true)
+    user.set_identity_information(bs_number: "2013-11111", email: "old@example.com")
+    user.set_information(is_email_public: true, phone_number: "010-1111-1111", is_phone_number_public: true)
     user.save!
     read_earlier = User.find(user.id)
     other_request = User.find(user.id)

@@ -1,5 +1,4 @@
 class Article < ApplicationRecord
-  include LegacyPassword
   include AutoLink
   include Elasticsearch::Model
   include SearchDocument

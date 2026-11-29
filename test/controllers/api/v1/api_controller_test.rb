@@ -5,7 +5,6 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
   UNKNOWN_TOKEN = "0123456789abcdef".freeze
   # The routes that take no access token.
   PUBLIC_ROUTES = [
-    "POST /api/v1/users/sign_in",
     "GET /api/v1/auth/oidc/start",
     "POST /api/v1/auth/oidc/callback",
     "POST /api/v1/auth/oidc/exchange"
@@ -13,7 +12,13 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
 
   # How the application answers an unrouted path when it serves requests.
   SERVED = { "action_dispatch.show_exceptions" => :all, "action_dispatch.show_detailed_exceptions" => false }.freeze
-  SIGN_UP = [:post, "/api/v1/users/sign_up", { username: "newbie", password: "secret", name: "새내기" }].freeze
+  REMOVED_ROUTES = [
+    [:post, "/api/v1/users/sign_in", { username: "admin", password: "admin" }],
+    [:post, "/api/v1/users/sign_up", { username: "newbie", password: "secret", name: "새내기" }],
+    [:put, "/api/v1/users/password", { currentPassword: "admin", newPassword: "changed" }]
+  ].freeze
+  # The one place access tokens are issued; the cutover only revokes them.
+  TOKEN_ISSUER = "app/controllers/api/v1/auth_controller.rb".freeze
 
   def authorized(token)
     { "Authorization" => "Token token=\"#{token}\"" }
@@ -199,26 +204,80 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  # Accounts are opened only through SNUCSE ID.
-  def test_sign_up_is_gone
-    verb, path, params = SIGN_UP
-    assert_raises(ActionController::RoutingError) { Rails.application.routes.recognize_path(path, method: verb) }
+  def test_password_routes_are_gone
+    live = api_keys(:admin_key).access_token
+    digest = users(:admin).password_digest
 
-    serving_requests do
-      [{}, authorized(api_keys(:admin_key).access_token), authorized(UNKNOWN_TOKEN)].each do |headers|
-        assert_no_difference ["User.count", "Profile.count", "Follow.count", "ApiKey.count"] do
-          process(verb, path, params: params, headers: headers, as: :json)
-        end
-
-        assert_response :not_found, headers.empty? ? "no token" : headers["Authorization"]
+    REMOVED_ROUTES.each do |verb, path, _params|
+      assert_raises(ActionController::RoutingError, "#{verb.upcase} #{path}") do
+        Rails.application.routes.recognize_path(path, method: verb)
       end
     end
-    assert_nil User.find_by(username: "newbie")
 
+    serving_requests do
+      [{}, authorized(live), authorized(UNKNOWN_TOKEN)].each do |headers|
+        REMOVED_ROUTES.each do |verb, path, params|
+          assert_no_difference ["ApiKey.count", "User.count", "Profile.count", "Follow.count"] do
+            process(verb, path, params: params, headers: headers, as: :json)
+          end
+
+          assert_response :not_found, "#{verb.upcase} #{path} with #{headers.empty? ? 'no token' : headers['Authorization']}"
+        end
+      end
+    end
+
+    assert_equal digest, users(:admin).reload.password_digest
+    assert_equal 2, users(:admin).level
+  end
+
+  def test_no_route_of_the_api_signs_in_or_registers_with_a_password
+    labels = api_routes.map(&:first)
+
+    assert_empty labels.grep(%r{/(users|auth)/\w*(sign_?in|sign_?up|password)}i), "a password route is still routed"
+    assert_includes labels, "GET /api/v1/auth/oidc/start"
+    assert_includes labels, "POST /api/v1/auth/oidc/callback"
+    assert_includes labels, "POST /api/v1/auth/oidc/exchange"
+  end
+
+  def test_the_api_documentation_lists_no_password_endpoint
     Rails.application.eager_load!
     methods = Apipie.resource_descriptions.values.flat_map(&:values).flat_map(&:method_descriptions)
-    assert_not_includes methods.map { |method| method.method.to_s }, "sign_up"
-    assert_no_match(%r{users/sign_up\b}, JSON.generate(Apipie.to_json))
+    walk = ->(params) { params.flat_map { |param| [param, *walk.call(Array(param.validator.params_ordered))] } }
+    names = methods.flat_map { |method| walk.call(method.params_ordered).map { |param| param.name.to_s } }
+    documented = JSON.generate(Apipie.to_json)
+
+    assert_empty methods.map { |method| method.method.to_s } & %w[sign_in sign_up update_password]
+    assert_empty names & %w[password currentPassword newPassword]
+    assert_no_match(%r{users/(sign_in|sign_up|password)\b|update_password}, documented)
+    assert_match(%r{auth/oidc/exchange}, documented)
+  end
+
+  def test_nothing_of_the_password_login_is_defined
+    assert_not Object.const_defined?(:PasswordSync)
+    assert_not Object.const_defined?(:LegacyPassword)
+    [Article, Comment, Attachment, User].each do |model|
+      assert_not model.method_defined?(:check_password), model.name
+      assert_not model.method_defined?(:check_legacy_password_v1), model.name
+      assert_not model.method_defined?(:check_legacy_password_v2), model.name
+    end
+    assert_not_includes Api::V1::UsersController.action_methods, "sign_in"
     assert_not_includes Api::V1::UsersController.action_methods, "sign_up"
+    assert_not_includes Api::V1::UsersController.action_methods, "update_password"
+    assert_not User.method_defined?(:authenticate)
+    assert_not User.method_defined?(:password=)
+  end
+
+  # A tripwire over the source, not a proof: it reads one line at a time, so
+  # an alias, a raw INSERT or a call split over lines would pass. It stops the
+  # obvious regression, a new ApiKey.create in code that can be reached.
+  def test_only_the_auth_controller_issues_access_tokens
+    root = Rails.root
+    verbs = %w[create create! new build insert insert_all insert_all! upsert upsert_all first_or_create
+               find_or_create_by find_or_initialize_by].join("|")
+    issuing = /\b(ApiKey|api_keys)\b[^\n]*\.(#{verbs})\b/
+    files = Dir[root.join("{app,lib,config,db}/**/*.{rb,rake}")]
+    issuers = files.select { |file| File.read(file).match?(issuing) }.map { |file| Pathname(file).relative_path_from(root).to_s }
+
+    assert_equal [TOKEN_ISSUER], issuers
   end
 end

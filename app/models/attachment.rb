@@ -1,5 +1,4 @@
 class Attachment < ApplicationRecord
-  include LegacyPassword
   belongs_to :uploader, class_name: 'User'
   belongs_to :article
   has_many :image_tags
