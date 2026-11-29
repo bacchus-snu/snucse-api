@@ -27,7 +27,7 @@ module SnucseId
         return refuse("idp") unless storable?(sub, [User, "id_sub"])
 
         user = User.find_by(id_sub: sub)
-        user ? linked(user, sub) : unlinked(claims)
+        user ? linked(user, sub) : unlinked(claims, sub)
       end
 
       private
@@ -43,12 +43,22 @@ module SnucseId
         Result.new(outcome: :sign_in, user: user, reason: nil)
       end
 
-      def unlinked(claims)
+      # An account is written in one transaction with the profile that takes
+      # its username. A request that looked for the subject's account before
+      # another request opened it would thus find the username taken by that
+      # very account, so before the name is answered as taken the account is
+      # looked for once more, past what the query cache keeps of the first
+      # look.
+      def unlinked(claims, sub)
         return refuse("not_major") unless member?(claims["groups"])
 
         username = claims["username"]
         return refuse("idp") unless storable?(username, [User, "username"], [Profile, "sid"])
-        return refuse("taken") if taken?(username)
+
+        if taken?(username)
+          opened = User.uncached { User.find_by(id_sub: sub) }
+          return opened ? linked(opened, sub) : refuse("taken")
+        end
 
         Result.new(outcome: :consent, user: nil, reason: nil)
       end

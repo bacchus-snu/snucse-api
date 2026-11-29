@@ -122,6 +122,75 @@ class SnucseIdAccountsConcurrencyTest < ActiveSupport::TestCase
     [winner, loser].compact.each { |thread| thread.join(WAIT) }
   end
 
+  # Runs `work` as a request and, right after that request has asked for an
+  # account by its subject for the first time, runs `meanwhile` as another
+  # request to its end: the other request commits between the two questions
+  # that one decision asks. Answers what the two requests came to.
+  def with_a_request_between_the_questions(meanwhile, &work)
+    asking = nil
+    other = nil
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+      next unless Thread.current.equal?(asking) && other.nil? && event.payload[:sql].include?("`users`.`id_sub` =")
+
+      other = on_own_connection { meanwhile.call }
+      other.join(WAIT)
+    end
+    request = on_own_connection do
+      asking = Thread.current
+      work.call
+    end
+    [request.join(WAIT)&.value, other&.value]
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+  end
+
+  # A request under the query cache, as the callback of a sign-in decides.
+  def test_decision_that_asked_for_the_account_before_it_was_opened_signs_in_to_it
+    identity = claims("race-between", "RacerBetween")
+
+    decision, winner = with_a_request_between_the_questions(-> { create_member("race-between", "RacerBetween") }) do
+      SnucseId::LoginDecision.call(identity)
+    end
+
+    assert_equal assert_whole_account("race-between", "RacerBetween"), winner
+    assert_equal [:sign_in, winner, nil], [decision.outcome, decision.user, decision.reason]
+  end
+
+  def test_first_sign_in_that_asked_for_the_account_before_it_was_opened_signs_in_as_the_winner
+    loser, winner = with_a_request_between_the_questions(-> { create_member("race-window", "RacerWindow") }) do
+      create_member("race-window", "RacerWindow")
+    end
+
+    assert_equal assert_whole_account("race-window", "RacerWindow"), winner
+    assert_equal winner, loser
+  end
+
+  def test_first_sign_in_under_a_username_that_another_subject_took_meanwhile_is_refused
+    refusal, winner = with_a_request_between_the_questions(-> { create_member("race-first", "RacerShared") }) do
+      create_member("race-second", "RacerShared")
+    end
+
+    assert_equal assert_whole_account("race-first", "RacerShared"), winner
+    assert_kind_of SnucseId::Accounts::Refused, refusal
+    assert_equal "taken", refusal.reason
+    assert_nothing_of "race-second"
+  end
+
+  def test_decision_that_meets_an_account_opened_meanwhile_that_may_not_sign_in_is_barred
+    open = lambda do
+      user = User.create!(username: "RacerBarred", level: 0, id_sub: "race-barred")
+      Profile.create!(sid: "RacerBarred", name: "대문", profile_type: Profile::TYPE_USER, admin_id: user.id,
+                      description: "", rendering_mode: 1)
+    end
+
+    decision, opened = with_a_request_between_the_questions(open) do
+      SnucseId::LoginDecision.call(claims("race-barred", "RacerBarred"))
+    end
+
+    assert_kind_of Profile, opened
+    assert_equal [:refuse, nil, "barred"], [decision.outcome, decision.user, decision.reason]
+  end
+
   def test_first_sign_in_that_loses_the_profile_address_meanwhile_is_refused
     inserted = Queue.new
     commit = Queue.new

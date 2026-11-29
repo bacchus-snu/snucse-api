@@ -188,6 +188,72 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     assert_refused "taken", decide("username" => "settings")
   end
 
+  # Runs the block and has `write` called once, right after the first time
+  # the block asked for an account by its subject: where another request
+  # commits between the two questions of one decision.
+  def writing_after_the_first_question(write)
+    asked = false
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+      next if asked || !event.payload[:sql].include?("`users`.`id_sub` =")
+
+      asked = true
+      write.call
+    end
+    yield
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+  end
+
+  def own_profile(user)
+    Profile.create!(sid: user.username, name: "대문", profile_type: Profile::TYPE_USER, admin_id: user.id,
+                    description: "", rendering_mode: 1)
+  end
+
+  # An account is written together with the profile that takes its username,
+  # so the subject may meet its own account's profile as a taken name.
+  def test_account_opened_between_the_two_questions_is_signed_in_to
+    opened = nil
+    open = lambda do
+      opened = User.create!(username: "newcomer", level: User::LEVEL_ACTIVE, id_sub: "9001")
+      own_profile(opened)
+    end
+
+    result = writing_after_the_first_question(open) { decide }
+
+    assert_signs_in opened, result
+  end
+
+  def test_account_opened_between_the_two_questions_that_may_not_sign_in_is_barred
+    open = -> { own_profile(User.create!(username: "newcomer", level: 0, id_sub: "9001")) }
+
+    assert_refused "barred", writing_after_the_first_question(open) { decide }
+  end
+
+  def test_name_taken_between_the_two_questions_by_another_subject_stays_taken
+    open = -> { own_profile(User.create!(username: "newcomer", level: User::LEVEL_ACTIVE, id_sub: "9002")) }
+
+    assert_refused "taken", writing_after_the_first_question(open) { decide }
+  end
+
+  def test_the_account_is_asked_for_again_only_before_the_name_is_answered_as_taken
+    ReservedWord.create!(word: "settings")
+    link(users(:other), "1001")
+    questions = lambda do |overrides|
+      asked = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |event| asked << event.payload[:sql] }
+      decide(overrides)
+      asked.count { |sql| sql.include?("`users`.`id_sub` =") }
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+
+    assert_equal 2, questions.call("username" => "admin")
+    assert_equal 2, questions.call("username" => "settings")
+    assert_equal 1, questions.call({})
+    assert_equal 1, questions.call("sub" => "1001", "username" => "admin")
+    assert_equal 1, questions.call("username" => "admin", "groups" => [])
+  end
+
   # The username would be the address of a profile, and the unique index on
   # addresses is the judge of whether two of them are the same one. In this
   # schema it compares without regard to letter case, width or accents.
