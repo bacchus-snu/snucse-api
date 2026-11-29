@@ -37,6 +37,15 @@ class User < ApplicationRecord
     $redis.get(key) || "md"
   end
 
+  def bs_number
+    parsed_information["bs_number"].presence
+  end
+
+  def email
+    entry = Array(parsed_information["email"]).first
+    entry["email"].presence if entry.is_a?(Hash)
+  end
+
   def set_information(new_information)
     information = JSON.parse(self.information) rescue Hash.new
     information["bs_number"] = new_information[:bs_number] unless new_information[:bs_number].nil?
@@ -54,5 +63,14 @@ class User < ApplicationRecord
   def set_rendering_mode(rendering_mode)
     key = "user:#{self.id}:rendering_mode"
     $redis.set(key, rendering_mode)
+  end
+
+private
+
+  def parsed_information
+    parsed = JSON.parse(information) if information.present?
+    parsed.is_a?(Hash) ? parsed : {}
+  rescue JSON::ParserError
+    {}
   end
 end
