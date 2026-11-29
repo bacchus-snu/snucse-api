@@ -10,6 +10,9 @@ module SnucseId
     # details of the member, so no column of their own bounds them. Like a
     # name longer than its column, one longer than this counts as absent.
     DETAIL_LIMIT = 255
+    # What the search index client raises when a document cannot be written.
+    SEARCH_INDEX_FAILURES = [Faraday::Error, Elastic::Transport::Transport::Error,
+                             Elasticsearch::UnsupportedProductError].freeze
 
     # The claims neither open an account nor enter one.
     class Refused < StandardError
@@ -74,7 +77,12 @@ module SnucseId
       # A transaction of its own even inside the caller's, so that a caller
       # who goes on after a refusal or a failure is left with nothing of the
       # account.
+      #
+      # The profile reaches the search index only from a callback after the
+      # commit. When that fails, the account is stored whole and is returned:
+      # the profile is left for a reindex to find.
       def insert_member(claims, consented_at)
+        user = profile = nil
         User.transaction(requires_new: true) do
           user = User.new(username: claims["username"], level: User::LEVEL_ACTIVE, id_sub: claims["sub"],
                           privacy_consented_at: consented_at)
@@ -83,8 +91,15 @@ module SnucseId
           user.save!
           profile = own_profile(user)
           [*DEFAULT_FOLLOWS, profile.id].each { |id| Follow.create!(user_id: user.id, profile_id: id) }
-          user
         end
+        user
+      rescue *SEARCH_INDEX_FAILURES => e
+        # A rolled-back record is new again.
+        raise unless user&.persisted?
+
+        Rails.logger.error("SNUCSE ID sign-in: account #{user.id} is opened, but its profile #{profile.id} " \
+                           "is not in the search index (#{e.class})")
+        user
       end
 
       # The unique index on profile addresses has the last word on whether

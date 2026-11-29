@@ -344,10 +344,11 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     accounts.remove_method :create_member_for_real!
   end
 
-  # Lines the application logs at the level production logs at.
-  def logged
+  # Lines the application logs at the level production logs at, or above
+  # the level given.
+  def logged(level = Logger::INFO)
     output = StringIO.new
-    logger = ActiveSupport::Logger.new(output, level: Logger::INFO)
+    logger = ActiveSupport::Logger.new(output, level: level)
     Rails.logger.broadcast_to(logger)
     yield
     output.string
@@ -791,6 +792,26 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     $redis.singleton_class.send(:remove_method, :set)
   end
 
+  def test_callback_refuses_when_the_store_cannot_be_reached
+    identity = link(users(:admin), "4242")
+    authorization = start
+    client = probed_client
+    $redis.define_singleton_method(:getdel) { |*| raise Redis::CannotConnectError, "the store is away" }
+
+    output = logged do
+      with_client(client) do
+        assert_refused_at_callback("idp", { code: grant(authorization, identity), state: authorization["state"] })
+      end
+    end
+
+    assert_empty client.calls
+    assert_cookie_cleared STATE_COOKIE
+    assert_includes output, "SNUCSE ID sign-in failed: Redis::CannotConnectError"
+    refute_includes output, "the store is away"
+  ensure
+    $redis.singleton_class.send(:remove_method, :getdel)
+  end
+
   def test_no_transaction_wraps_a_request_to_the_provider
     identity = link(users(:admin), "4242")
     baseline = ActiveRecord::Base.connection.open_transactions
@@ -1170,6 +1191,28 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_equal member, stored(ticket_key(ticket)).fetch("claims")
   end
 
+  def test_exchange_refuses_when_the_store_cannot_be_reached
+    sign_in = login(link(users(:admin), "4242")).fetch("ticket")
+    consent = login(identity).fetch("ticket")
+    $redis.define_singleton_method(:getdel) { |*| raise Redis::CannotConnectError, "the store is away" }
+
+    output = logged do
+      assert_no_difference ["ApiKey.count", "User.count"] do
+        [{ ticket: sign_in }, { ticket: consent, consent: true }].each do |body|
+          assert_equal 403, exchange(body).status
+          assert_equal({ "error" => "idp" }, json)
+        end
+      end
+    end
+
+    assert_includes output, "SNUCSE ID sign-in failed: Redis::CannotConnectError"
+    refute_includes output, "the store is away"
+    $redis.singleton_class.send(:remove_method, :getdel)
+    assert_equal 200, exchange({ ticket: sign_in }).status, "the ticket was not spent"
+  ensure
+    $redis.singleton_class.send(:remove_method, :getdel) if $redis.singleton_methods.include?(:getdel)
+  end
+
   def test_exchange_refuses_a_body_it_cannot_read
     ticket = login(link(users(:admin), "4242")).fetch("ticket")
 
@@ -1408,6 +1451,67 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "idp" }, json)
     assert_includes output, "SNUCSE ID sign-in failed: ActiveRecord::RecordInvalid at test/controllers/api/v1/auth_controller_test.rb"
     assert_equal 401, exchange({ ticket: ticket, consent: true }).status
+  end
+
+  # The database gives up on the transaction that opens the account, and
+  # nothing of the account stays.
+  def test_exchange_refuses_when_the_database_gives_up_on_the_account
+    failures = { "a deadlock" => [Follow, ActiveRecord::Deadlocked, 3],
+                 "a lock wait timeout" => [Profile, ActiveRecord::LockWaitTimeout, 1] }
+
+    failures.each do |name, (model, failure, at_call)|
+      ticket = login(identity).fetch("ticket")
+      calls = 0
+      model.define_singleton_method(:create!) do |*arguments, &block|
+        raise failure, "the database gave up" if (calls += 1) == at_call
+
+        super(*arguments, &block)
+      end
+      output = nil
+
+      assert_no_difference ["User.count", "Profile.count", "Follow.count", "ApiKey.count"], name do
+        output = logged { assert_equal 403, exchange({ ticket: ticket, consent: true }).status, name }
+      end
+
+      assert_equal({ "error" => "idp" }, json, name)
+      assert_equal at_call, calls, name
+      assert_includes output, "SNUCSE ID sign-in failed: #{failure.name} at ", name
+      refute_includes output, "the database gave up", name
+      assert_equal 401, exchange({ ticket: ticket, consent: true }).status, name
+    ensure
+      model.singleton_class.send(:remove_method, :create!)
+    end
+
+    ticket = login(identity).fetch("ticket")
+    assert_equal 200, exchange({ ticket: ticket, consent: true }).status, "the next sign-in opens the account"
+  end
+
+  # The profile reaches the search index only after the account is
+  # committed; the member signs in, and a reindex finds the profile later.
+  def test_consent_signs_in_when_the_search_index_fails_after_the_account_is_stored
+    client = Profile.__elasticsearch__.client
+    failures = [Faraday::ConnectionFailed.new("the index is away"),
+                Elastic::Transport::Transport::Errors::InternalServerError.new("[500] the index is away")]
+
+    failures.each_with_index do |failure, index|
+      sub = "indexless-#{index}"
+      ticket = login(identity("sub" => sub, "username" => "indexless#{index}")).fetch("ticket")
+      client.define_singleton_method(:index) { |*, **| raise failure }
+      output = nil
+
+      assert_difference -> { User.count } => 1, -> { Profile.count } => 1, -> { Follow.count } => 6, -> { ApiKey.count } => 1 do
+        output = logged(Logger::ERROR) { assert_equal 200, exchange({ ticket: ticket, consent: true }).status }
+      end
+
+      user = User.find_by!(id_sub: sub)
+      assert_equal user, ApiKey.find_by!(access_token: json.fetch("accessToken")).user
+      profile = Profile.find_by!(admin_id: user.id)
+      assert_includes output, "SNUCSE ID sign-in: account #{user.id} is opened, but its profile #{profile.id} " \
+                              "is not in the search index (#{failure.class})"
+      refute_includes output, "the index is away"
+    ensure
+      client.singleton_class.send(:remove_method, :index) if client.singleton_methods.include?(:index)
+    end
   end
 
   def test_second_consent_of_one_subject_enters_the_account_the_first_opened

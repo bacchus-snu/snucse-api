@@ -65,7 +65,7 @@ class Api::V1::AuthController < Api::V1::ApiController
   api! "일회용 티켓을 access token으로 교환한다. 요청 본문은 JSON이며 ticket(문자열)과, 신규 가입에 동의한 경우 consent: true를 담는다."
   error code: 400, desc: "신규 가입 티켓인데 consent가 true가 아닌 경우 ({\"error\": \"consent_required\"})"
   error code: 401, desc: "알 수 없거나 이미 사용했거나 만료된 티켓이거나, 티켓을 발급받은 브라우저의 쿠키 없이 요청한 경우"
-  error code: 403, desc: "동의 시점에 가입이 거절된 경우 ({\"error\": \"taken\" | \"not_major\" | \"barred\" | \"idp\"})"
+  error code: 403, desc: "동의 시점에 가입이 거절되었거나 티켓을 처리하지 못한 경우 ({\"error\": \"taken\" | \"not_major\" | \"barred\" | \"idp\"})"
   example <<-EOS
   {
     "accessToken": "abcdef0123456789abcdef"
@@ -91,6 +91,9 @@ class Api::V1::AuthController < Api::V1::ApiController
     else
       render_unauthorized
     end
+  rescue Redis::BaseError => e
+    report(e)
+    render json: { error: "idp" }, status: :forbidden
   end
 
   api! "로그아웃한다. 요청에 사용한 access token을 폐기한다."
@@ -167,7 +170,8 @@ class Api::V1::AuthController < Api::V1::ApiController
     render json: { accessToken: ApiKey.create!(user: account).access_token }
   rescue SnucseId::Accounts::Refused => e
     render json: { error: DECISION_REFUSALS.include?(e.reason) ? e.reason : "idp" }, status: :forbidden
-  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid => e
+  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid, ActiveRecord::TransactionRollbackError,
+         ActiveRecord::LockWaitTimeout => e
     report(e)
     render json: { error: "idp" }, status: :forbidden
   end

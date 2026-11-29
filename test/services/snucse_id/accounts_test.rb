@@ -62,10 +62,10 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
     singleton.remove_method :call_for_real
   end
 
-  def with_failing_follows(after:)
+  def with_failing_follows(after:, failure: ActiveRecord::StatementInvalid)
     calls = 0
     Follow.define_singleton_method(:create!) do |*args|
-      raise ActiveRecord::StatementInvalid, "follows are unavailable" if (calls += 1) > after
+      raise failure, "follows are unavailable" if (calls += 1) > after
 
       super(*args)
     end
@@ -292,6 +292,40 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
         ReservedWord.create!(word: "written-after")
       end
     end
+  end
+
+  # The profile reaches the search index only from a callback after the
+  # commit, so the account is stored whole when the index fails.
+  def test_create_member_returns_the_account_when_the_search_index_fails_after_the_commit
+    client = Profile.__elasticsearch__.client
+    client.define_singleton_method(:index) { |*, **| raise Faraday::ConnectionFailed, "the index is away" }
+    output = StringIO.new
+    logger = ActiveSupport::Logger.new(output, level: Logger::ERROR)
+    Rails.logger.broadcast_to(logger)
+    user = nil
+
+    assert_difference -> { User.count } => 1, -> { Profile.count } => 1, -> { Follow.count } => 6 do
+      user = create_member
+    end
+
+    assert user.persisted?
+    assert_equal User.find_by!(id_sub: "9001"), user
+    assert_equal [*DEFAULT_FOLLOWS, Profile.find_by!(admin_id: user.id).id].sort, followed(user)
+    assert_includes output.string, "SNUCSE ID sign-in: account #{user.id} is opened, but its profile " \
+                                   "#{Profile.find_by!(admin_id: user.id).id} is not in the search index (Faraday::ConnectionFailed)"
+    refute_includes output.string, "the index is away"
+  ensure
+    Rails.logger.stop_broadcasting_to(logger)
+    client.singleton_class.send(:remove_method, :index)
+  end
+
+  def test_create_member_takes_no_failure_inside_its_transaction_for_one_after_the_commit
+    assert_no_difference TABLES do
+      assert_raises(Faraday::ConnectionFailed) do
+        with_failing_follows(after: 3, failure: Faraday::ConnectionFailed) { create_member }
+      end
+    end
+    assert_not User.exists?(id_sub: "9001")
   end
 
   def test_sync_profile_fields_overwrites_and_empties_absent_claims
