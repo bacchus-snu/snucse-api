@@ -48,7 +48,6 @@ Rails.application.routes.draw do
       end
       namespace :users do
         post :sign_in
-        post :sign_up
         get :me
         put :update
         put :password, action: :update_password

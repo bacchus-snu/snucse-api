@@ -6,11 +6,14 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
   # The routes that take no access token.
   PUBLIC_ROUTES = [
     "POST /api/v1/users/sign_in",
-    "POST /api/v1/users/sign_up",
     "GET /api/v1/auth/oidc/start",
     "POST /api/v1/auth/oidc/callback",
     "POST /api/v1/auth/oidc/exchange"
   ].freeze
+
+  # How the application answers an unrouted path when it serves requests.
+  SERVED = { "action_dispatch.show_exceptions" => :all, "action_dispatch.show_detailed_exceptions" => false }.freeze
+  SIGN_UP = [:post, "/api/v1/users/sign_up", { username: "newbie", password: "secret", name: "새내기" }].freeze
 
   def authorized(token)
     { "Authorization" => "Token token=\"#{token}\"" }
@@ -44,6 +47,19 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
       path = route.format(route.required_parts.index_with { 1 })
       route.verb.split("|").map { |verb| ["#{verb} #{path}", verb.downcase.to_sym, path] }
     end.uniq
+  end
+
+  # The application's own settings win over the request's, so the process-wide
+  # env_config is what is changed, and it is restored when the block ends,
+  # failed or not. Tests run one at a time in a process, and workers forked
+  # for parallel runs each hold their own copy, so no other test sees it.
+  def serving_requests
+    config = Rails.application.env_config
+    kept = SERVED.keys.to_h { |key| [key, config.fetch(key, :unset)] }
+    config.merge!(SERVED)
+    yield
+  ensure
+    kept.each { |key, value| value == :unset ? config.delete(key) : config[key] = value }
   end
 
   def test_expired_token_answers_401
@@ -162,5 +178,28 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
       assert_equal 401, answers[:unknown].first, label
       answers.each { |kind, given| assert_equal answers[:unknown], given, "#{label}: #{kind}" }
     end
+  end
+
+  # Accounts are opened only through SNUCSE ID.
+  def test_sign_up_is_gone
+    verb, path, params = SIGN_UP
+    assert_raises(ActionController::RoutingError) { Rails.application.routes.recognize_path(path, method: verb) }
+
+    serving_requests do
+      [{}, authorized(api_keys(:admin_key).access_token), authorized(UNKNOWN_TOKEN)].each do |headers|
+        assert_no_difference ["User.count", "Profile.count", "Follow.count", "ApiKey.count"] do
+          process(verb, path, params: params, headers: headers, as: :json)
+        end
+
+        assert_response :not_found, headers.empty? ? "no token" : headers["Authorization"]
+      end
+    end
+    assert_nil User.find_by(username: "newbie")
+
+    Rails.application.eager_load!
+    methods = Apipie.resource_descriptions.values.flat_map(&:values).flat_map(&:method_descriptions)
+    assert_not_includes methods.map { |method| method.method.to_s }, "sign_up"
+    assert_no_match(%r{users/sign_up\b}, JSON.generate(Apipie.to_json))
+    assert_not_includes Api::V1::UsersController.action_methods, "sign_up"
   end
 end

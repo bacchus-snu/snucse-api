@@ -8,10 +8,6 @@ class Api::V1::RegexpParametersTest < ActionDispatch::IntegrationTest
   # status of that request, and the parameters that carry a pattern.
   def endpoints
     [
-      { name: "users#sign_up", verb: :post, path: "/api/v1/users/sign_up", token: false, status: 200,
-        valid: { username: "newbie", password: "secret", name: "새내기", birthday: "2000-01-01",
-                 bsNumber: "2020-12345", phoneNumber: "010-1234-5678" },
-        patterns: %i[username birthday bsNumber phoneNumber] },
       { name: "users#update", verb: :put, path: "/api/v1/users/update", token: true, status: 200,
         valid: { birthday: "1999-12-31", phoneNumber: "02-123-4567" },
         patterns: %i[birthday phoneNumber] },
@@ -64,11 +60,7 @@ class Api::V1::RegexpParametersTest < ActionDispatch::IntegrationTest
   end
 
   def test_nothing_with_a_line_break_is_stored
-    send_request(endpoints.first, endpoints.first[:valid].merge(phoneNumber: "010-1234-5678\n<b>x</b>"))
-    assert_response :bad_request
-    assert_nil User.find_by(username: "newbie")
-
-    send_request(endpoints.second, { phoneNumber: "010-1234-5678\n<b>x</b>" })
+    send_request(endpoints.first, { phoneNumber: "010-1234-5678\n<b>x</b>" })
     assert_response :bad_request
     assert_nil users(:admin).reload.information
   end

@@ -29,7 +29,7 @@ class ParameterValidatorTest < ActiveSupport::TestCase
     assert_operator parameters.size, :>, 100
     assert_empty parameters.select { |param| param.validator.instance_of?(Apipie::Validator::RegexpValidator) }
                            .map(&:full_name)
-    assert_operator parameters.count { |param| param.validator.instance_of?(ParameterValidator::RegexpValidator) }, :>=, 10
+    assert_operator parameters.count { |param| param.validator.instance_of?(ParameterValidator::RegexpValidator) }, :>=, 6
   end
 
   def test_every_declared_pattern_is_anchored_to_the_whole_value

@@ -4,13 +4,6 @@ module PasswordSync
   ID_HOST = "id.snucse.org".freeze
   LEGACY_LOGIN_PATH = "/Authentication/Login.aspx".freeze
 
-  def sync_registration(username, name, birthday, bs_number, email, phone_number)
-    year = birthday[0..3]
-    month = birthday[5..6]
-    date = birthday[8..9]
-    id_http.post("/Account/JoinSubmit.aspx", {terms: "on", consent: "on", name: name, birth_year: year, birth_month: month, birth_date: date, account: username, bs_number: bs_number, ms_number: nil, phd_number: nil, graduate_year: nil, graduate_month: nil, email: email, phone: phone_number}.to_query, form_headers)
-  end
-
   def check_password(username, password)
     if Rails.env.production?
       id_password_valid?(username, password)
