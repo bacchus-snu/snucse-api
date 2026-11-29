@@ -14,6 +14,9 @@ gem 'redis', '~> 6.0'
 gem 'bcrypt', '~> 3.1', '>= 3.1.22'
 # Verifies the ID tokens issued by the OpenID Connect provider
 gem 'jwt', '~> 3.0'
+# Carries the requests to the OpenID Connect provider. From 0.10 on the
+# library bounds the response header and every line it reads before the body.
+gem 'net-http', '>= 0.10'
 
 gem 'tzinfo-data', '~> 1.2026'
 
