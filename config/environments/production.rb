@@ -34,6 +34,9 @@ Rails.application.configure do
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   # config.force_ssl = true
 
+  # TLS ends at the proxy in front, which reaches this server over plain HTTP.
+  config.assume_ssl = true
+
   # Debug output includes SQL with bearer tokens and must stay off in production.
   config.log_level = :info
 

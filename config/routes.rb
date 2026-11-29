@@ -56,6 +56,12 @@ Rails.application.routes.draw do
         delete :profile_image, action: :destroy_profile_image
         get :birthday
       end
+      scope "auth", controller: :auth do
+        get "oidc/start", action: :oidc_start
+        post "oidc/callback", action: :oidc_callback
+        post "oidc/exchange", action: :oidc_exchange
+        delete "session", action: :destroy_session
+      end
       namespace :tags do
         get "", action: :index
         get :recent

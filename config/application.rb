@@ -42,6 +42,7 @@ module Snucse
 
     # Signed cookies only; no session store is mounted.
     config.middleware.use ActionDispatch::Cookies
+    config.action_dispatch.signed_cookie_digest = "SHA256"
 
     config.time_zone = 'Seoul'
 
