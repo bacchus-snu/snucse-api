@@ -254,9 +254,34 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     "oidc:ticket:#{Digest::SHA256.hexdigest(ticket)}"
   end
 
+  def store_for(key)
+    SnucseId::SealedStore.new(key.start_with?("oidc:state:") ? :state : :ticket)
+  end
+
+  # What the entry under `key` says, opened as the application opens it.
   def stored(key)
-    value = $redis.get(key)
-    value && JSON.parse(value)
+    store_for(key).unseal(key, $redis.get(key))
+  end
+
+  # Writes under `key` an entry the application itself could have written.
+  def store_sealed(key, value, ttl = 10.minutes)
+    $redis.set(key, store_for(key).seal(key, value, ttl))
+  end
+
+  # A sealed entry: ciphertext, initialization vector and tag, each in base64.
+  SEALED = %r{\A[A-Za-z0-9+/]+={0,2}--[A-Za-z0-9+/]+={0,2}--[A-Za-z0-9+/]+={0,2}\z}
+
+  # Parts of a sealed entry that are not what a seal writes, each of its own
+  # length class: OpenSSL refuses some of these by raising rather than by
+  # failing the tag.
+  def malformed_entries(sealed)
+    data, iv, tag = sealed.split("--")
+    { "an initialization vector of 10 bytes" => [data, "AAAAAAAAAAAAAA==", tag].join("--"),
+      "an initialization vector of 11 bytes" => [data, "AAAAAAAAAAAAAAA=", tag].join("--"),
+      "an initialization vector of 13 bytes" => [data, "AAAAAAAAAAAAAAAAAA==", tag].join("--"),
+      "no initialization vector" => [data, "", tag].join("--"),
+      "no ciphertext" => ["", iv, tag].join("--"),
+      "a tag of 17 bytes" => [data, iv, "AAAAAAAAAAAAAAAAAAAAAAA="].join("--") }
   end
 
   def state_keys
@@ -357,18 +382,20 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_match RANDOM, nonce
 
     assert_equal [state_key(state)], $redis.keys("*")
+    assert_match SEALED, $redis.get(state_key(state))
+    [nonce, "code_verifier", "nonce"].each { |hidden| refute_includes everything_stored, hidden }
     entry = stored(state_key(state))
     assert_equal %w[code_verifier nonce], entry.keys.sort
     assert_equal nonce, entry["nonce"]
     assert_match RANDOM, entry["code_verifier"]
     assert_equal query["code_challenge"], s256(entry["code_verifier"])
-    assert_includes 595..600, $redis.ttl(state_key(state))
+    assert_includes 3595..3600, $redis.ttl(state_key(state))
 
     assert_equal ["__Host-snucse_oidc_state"], cookie_names
     attributes = cookie_attributes(STATE_COOKIE)
     assert_host_only attributes
-    assert_equal "600", attributes["max-age"]
-    assert_in_delta 10.minutes.from_now.to_f, Time.httpdate(attributes["expires"]).to_f, 5
+    assert_equal "3600", attributes["max-age"]
+    assert_in_delta 60.minutes.from_now.to_f, Time.httpdate(attributes["expires"]).to_f, 5
     refute_equal state, cookies[STATE_COOKIE]
     assert_equal state, unsigned(STATE_COOKIE, cookies[STATE_COOKIE])
   end
@@ -554,26 +581,40 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_empty token_requests
   end
 
+  # The provider keeps a sign-in open for an hour, its email step included.
   def test_state_cookie_expires_with_the_login
+    identity = link(users(:admin), "4242")
+    authorization = start
+    travel 59.minutes do
+      ticket = callback({ code: grant(authorization, identity), state: authorization["state"] }).fetch("ticket")
+      assert_equal 200, exchange({ ticket: ticket }).status
+    end
+
     authorization = start
     signed = cookies[STATE_COOKIE]
-    code = grant(authorization, link(users(:admin), "4242"))
-
-    travel 10.minutes + 1.second do
+    travel 60.minutes + 1.second do
+      code = grant(authorization, identity)
       put_cookie(STATE_COOKIE, signed)
 
       assert_refused_at_callback("state", { code: code, state: authorization["state"] })
     end
-    assert_empty token_requests
+    assert_equal 1, token_requests.size
   end
 
   def test_callback_refuses_a_stored_login_it_cannot_use
-    [nil, "", "junk", "[]", "{}", JSON.generate(nonce: "n"), JSON.generate(code_verifier: "v"),
-     JSON.generate(nonce: "", code_verifier: "v"), JSON.generate(nonce: "n", code_verifier: " "),
-     JSON.generate(nonce: ["n"], code_verifier: "v"), JSON.generate(nonce: "n", code_verifier: 1)].each do |value|
+    unusable = [nil, "", "junk", "[]", "{}", {}, [], "text", 1, { nonce: "n" }, { code_verifier: "v" },
+                { nonce: "", code_verifier: "v" }, { nonce: "n", code_verifier: " " },
+                { nonce: ["n"], code_verifier: "v" }, { nonce: "n", code_verifier: 1 }]
+    unusable.each do |value|
       authorization = start
       key = state_key(authorization["state"])
-      value.nil? ? $redis.del(key) : $redis.set(key, value)
+      if value.nil?
+        $redis.del(key)
+      elsif value.is_a?(String)
+        $redis.set(key, value)
+      else
+        store_sealed(key, value)
+      end
       client = probed_client
 
       with_client(client) do
@@ -584,6 +625,54 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
       assert_nil $redis.get(key)
       assert_cookie_cleared STATE_COOKIE
     end
+  end
+
+  # Whoever can write to the store learns the state from the address the
+  # browser is sent to, and may write under it a nonce and a verifier of
+  # their own choosing; only what this application sealed for that key
+  # is believed.
+  def test_callback_believes_no_state_entry_it_did_not_seal_for_its_key
+    identity = link(users(:admin), "4242")
+    other = start(another_browser)
+    authorization = start
+    key = state_key(authorization["state"])
+    entry = stored(key)
+    forgeries = {
+      "the same entry in the clear" => JSON.generate(entry),
+      "the entry of another login" => $redis.get(state_key(other["state"])),
+      "a ticket's entry sealed for this key" => SnucseId::SealedStore.new(:ticket).seal(key, entry, 10.minutes),
+      "the entry sealed for another key" =>
+        SnucseId::SealedStore.new(:state).seal(state_key(other["state"]), entry, 10.minutes)
+    }
+    sealed = $redis.get(key)
+    data, iv, tag = sealed.split("--")
+    flip = ->(part) { part.sub(/\A./) { |first| first == "A" ? "B" : "A" } }
+    forgeries.merge!("a changed ciphertext" => [flip.call(data), iv, tag].join("--"),
+                     "a changed initialization vector" => [data, flip.call(iv), tag].join("--"),
+                     "a changed tag" => [data, iv, flip.call(tag)].join("--"),
+                     "a cut tag" => [data, iv, tag[0, 16]].join("--"),
+                     "the entry with more after it" => "#{sealed}AAAA")
+    forgeries.merge!(malformed_entries(sealed))
+
+    forgeries.each do |name, value|
+      put_cookie(STATE_COOKIE, signed_with("SHA256", STATE_COOKIE, authorization["state"]))
+      $redis.set(key, value)
+      client = probed_client
+
+      output = logged do
+        with_client(client) do
+          assert_refused_at_callback("state", { code: grant(authorization, identity), state: authorization["state"] })
+        end
+      end
+
+      assert_empty client.calls, name
+      assert_nil $redis.get(key), name
+      refute_includes output, "SNUCSE ID sign-in failed", name
+    end
+
+    put_cookie(STATE_COOKIE, signed_with("SHA256", STATE_COOKIE, authorization["state"]))
+    $redis.set(key, sealed)
+    assert_equal ["ticket"], callback({ code: grant(authorization, identity), state: authorization["state"] }).keys
   end
 
   # --- callback: the provider --------------------------------------------
@@ -739,11 +828,12 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
 
     api_key = ApiKey.order(:id).last
     assert_equal [ticket_key(ticket)], $redis.keys("*")
+    assert_match SEALED, $redis.get(ticket_key(ticket))
     held = stored(ticket_key(ticket))
     assert_equal %w[api_key_id browser], held.keys.sort
     assert_equal api_key.id, held["api_key_id"]
     assert_includes 55..60, $redis.ttl(ticket_key(ticket))
-    [ticket, api_key.access_token, @id_tokens.last, "provider-access-token"].each do |hidden|
+    [ticket, api_key.access_token, @id_tokens.last, "provider-access-token", "api_key_id", held["browser"]].each do |hidden|
       refute_includes everything_stored, hidden
     end
 
@@ -932,16 +1022,15 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     browser = stored(ticket_key(ticket)).fetch("browser")
     key = ApiKey.order(:id).last
     claims = identity
-    entries = ["junk", "[]", "{}", JSON.generate(browser: browser),
-               JSON.generate(api_key_id: key.id.to_s, browser: browser), JSON.generate(api_key_id: [key.id], browser: browser),
-               JSON.generate(api_key_id: key.id, claims: claims, browser: browser), JSON.generate(claims: [claims], browser: browser),
-               JSON.generate(claims: claims), JSON.generate(user_id: user.id, browser: browser)]
+    entries = [nil, "text", 1, [], {}, { browser: browser }, { api_key_id: key.id.to_s, browser: browser },
+               { api_key_id: [key.id], browser: browser }, { api_key_id: key.id, claims: claims, browser: browser },
+               { claims: [claims], browser: browser }, { claims: claims }, { user_id: user.id, browser: browser }]
 
     assert_no_difference ["ApiKey.count", "User.count"] do
       entries.each do |entry|
-        $redis.set(ticket_key(ticket), entry)
+        store_sealed(ticket_key(ticket), entry)
 
-        assert_equal 401, exchange({ ticket: ticket, consent: true }).status, entry
+        assert_equal 401, exchange({ ticket: ticket, consent: true }).status, entry.inspect
         assert_equal({}, json)
         assert_nil $redis.get(ticket_key(ticket))
       end
@@ -949,11 +1038,136 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert key.reload.usable?, "the key was there to be handed over all along"
 
     # An entry that names a key without naming a browser takes the key along.
-    $redis.set(ticket_key(ticket), JSON.generate(api_key_id: key.id))
+    store_sealed(ticket_key(ticket), { api_key_id: key.id })
     assert_difference -> { ApiKey.count } => -1, -> { User.count } => 0 do
       assert_equal 401, exchange({ ticket: ticket }).status
     end
     refute ApiKey.exists?(key.id)
+  end
+
+  # Whoever can write to the store, and holds the browser cookie of a
+  # sign-in of their own, could otherwise write a grant of their choosing
+  # under a ticket of their choosing.
+  def test_exchange_believes_no_grant_it_did_not_seal
+    victim = users(:admin)
+    victim_identity = link(victim, "4242")
+    victim_key = api_keys(:admin_key)
+    own_ticket = login(link(users(:other), "666")).fetch("ticket")
+    browser = Digest::SHA256.hexdigest(unsigned(BROWSER_COOKIE, cookies[BROWSER_COOKIE]))
+    forged = {
+      "a sign-in grant" => { "api_key_id" => victim_key.id, "browser" => browser },
+      "a consent grant" => { "claims" => victim_identity, "browser" => browser },
+      "a consent grant for a new subject" => { "claims" => identity, "browser" => browser },
+      "a sign-in grant for another browser" => { "api_key_id" => victim_key.id, "browser" => "0" * 64 }
+    }
+    made_up = SecureRandom.urlsafe_base64(32)
+    victim_keys = ApiKey.where(user: victim).pluck(:id, :revoked_at)
+
+    assert_no_difference ["ApiKey.count", "User.count", "Profile.count", "Follow.count"] do
+      forged.each do |name, grant|
+        [own_ticket, made_up].each do |ticket|
+          $redis.set(ticket_key(ticket), JSON.generate(grant))
+
+          assert_equal 401, exchange({ ticket: ticket, consent: true }).status, name
+          assert_equal({}, json, name)
+          assert_nil $redis.get(ticket_key(ticket)), name
+        end
+      end
+    end
+    assert victim_key.reload.usable?, "a forged grant takes no key along"
+    assert_equal victim_keys, ApiKey.where(user: victim).pluck(:id, :revoked_at)
+    assert_nil User.find_by(id_sub: "9001")
+  end
+
+  def test_exchange_refuses_a_ticket_entry_moved_or_changed
+    admins = login(link(users(:admin), "4242")).fetch("ticket")
+    others = login(link(users(:other), "666")).fetch("ticket")
+    admins_entry = $redis.get(ticket_key(admins))
+    others_key = ApiKey.order(:id).last
+    state = start(another_browser).fetch("state")
+    unused = SecureRandom.urlsafe_base64(32)
+    data, iv, tag = admins_entry.split("--")
+    flip = ->(part) { part.sub(/\A./) { |first| first == "A" ? "B" : "A" } }
+    replaced = {
+      "the entry of another ticket" => [others, admins_entry],
+      "the entry of a ticket that was never issued" => [unused, admins_entry],
+      "a state's entry" => [unused, $redis.get(state_key(state))],
+      "a state's entry sealed for this key" =>
+        [unused, SnucseId::SealedStore.new(:state).seal(ticket_key(unused), stored(ticket_key(admins)), 10.minutes)],
+      "a changed ciphertext" => [others, [flip.call(data), iv, tag].join("--")],
+      "a changed initialization vector" => [others, [data, flip.call(iv), tag].join("--")],
+      "a changed tag" => [others, [data, iv, flip.call(tag)].join("--")]
+    }
+    replaced.merge!(malformed_entries(admins_entry).transform_values { |entry| [others, entry] })
+
+    output = logged do
+      assert_no_difference ["ApiKey.count", "User.count"] do
+        replaced.each do |name, (ticket, entry)|
+          $redis.set(ticket_key(ticket), entry)
+
+          assert_equal 401, exchange({ ticket: ticket }).status, name
+          assert_equal({}, json, name)
+        end
+      end
+    end
+    refute_includes output, "SNUCSE ID sign-in failed"
+    assert others_key.reload.usable?, "an entry that is not believed takes no key along"
+
+    assert_equal 200, exchange({ ticket: admins }).status
+    assert_equal users(:admin), ApiKey.find_by!(access_token: json.fetch("accessToken")).user
+  end
+
+  # Whoever can read and write the store may keep a copy of an entry and
+  # write it back later; the seal ends with the entry's lifetime.
+  def test_an_entry_written_back_after_its_lifetime_is_unknown
+    identity = link(users(:admin), "4242")
+    ticket = login(identity).fetch("ticket")
+    key = ticket_key(ticket)
+    copy = $redis.get(key)
+    assert_equal 200, exchange({ ticket: ticket }).status
+
+    travel(59.seconds) { refute_nil store_for(key).unseal(key, copy) }
+    travel 60.seconds + 1 do
+      assert_nil store_for(key).unseal(key, copy)
+      $redis.set(key, copy)
+
+      assert_no_difference "ApiKey.count" do
+        assert_equal 401, exchange({ ticket: ticket }).status
+      end
+      assert_equal({}, json)
+    end
+
+    authorization = start
+    key = state_key(authorization["state"])
+    copy = $redis.get(key)
+    $redis.del(key)
+    client = probed_client
+
+    travel(59.minutes) { refute_nil store_for(key).unseal(key, copy) }
+    travel 60.minutes + 1 do
+      put_cookie(STATE_COOKIE, signed_with("SHA256", STATE_COOKIE, authorization["state"]))
+      $redis.set(key, copy)
+
+      with_client(client) do
+        assert_refused_at_callback("state", { code: grant(authorization, identity), state: authorization["state"] })
+      end
+    end
+    assert_empty client.calls
+  end
+
+  def test_the_store_holds_nothing_it_could_tell_of_a_member
+    member = identity("sub" => "subject-9001", "username" => "newcomer", "name" => "새내기", "groups" => ["major"],
+                      "student_id" => "2026-12345", "email" => "newcomer@snu.ac.kr")
+    ticket = login(member).fetch("ticket")
+    start
+
+    assert_equal 2, $redis.keys("oidc:*").size
+    $redis.keys("oidc:*").each { |key| assert_match SEALED, $redis.get(key), key }
+    ["subject-9001", "newcomer", "새내기", "2026-12345", "newcomer@snu.ac.kr", "major", "claims", "browser",
+     stored(ticket_key(ticket)).fetch("browser")].each do |readable|
+      refute_includes everything_stored, readable
+    end
+    assert_equal member, stored(ticket_key(ticket)).fetch("claims")
   end
 
   def test_exchange_refuses_a_body_it_cannot_read

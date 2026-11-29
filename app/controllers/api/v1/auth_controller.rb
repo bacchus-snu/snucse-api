@@ -7,7 +7,8 @@ class Api::V1::AuthController < Api::V1::ApiController
   STATE_COOKIE = "__Host-snucse_oidc_state".freeze
   BROWSER_COOKIE = "__Host-snucse_oidc_browser".freeze
   COOKIE_ATTRIBUTES = { path: "/", secure: true, httponly: true, same_site: :lax }.freeze
-  STATE_TTL = 10.minutes
+  # As long as the provider keeps a sign-in open, its email step included.
+  STATE_TTL = 60.minutes
   SIGN_IN_TICKET_TTL = 60.seconds
   CONSENT_TICKET_TTL = 10.minutes
   # The browser's cookie outlives every ticket bound to it.
@@ -31,8 +32,8 @@ class Api::V1::AuthController < Api::V1::ApiController
   api! "SNUCSE ID 로그인을 시작한다. SNUCSE ID의 인증 페이지로 이동시킨다."
   def oidc_start
     authorization = self.class.client_factory.call.authorization_request
-    login = { nonce: authorization.fetch(:nonce), code_verifier: authorization.fetch(:code_verifier) }
-    $redis.set(state_key(authorization.fetch(:state)), JSON.generate(login), ex: STATE_TTL.to_i)
+    login = { "nonce" => authorization.fetch(:nonce), "code_verifier" => authorization.fetch(:code_verifier) }
+    states.put(state_key(authorization.fetch(:state)), login, STATE_TTL)
     cookies.signed[STATE_COOKIE] = cookie(authorization.fetch(:state), STATE_TTL)
     redirect_to authorization.fetch(:url), allow_other_host: true
   rescue StandardError => e
@@ -48,7 +49,7 @@ class Api::V1::AuthController < Api::V1::ApiController
     state = form["state"]
     return refuse("state") unless same?(state, expected)
 
-    login = take(state_key(state))
+    login = states.take(state_key(state))
     return refuse("state") unless login.is_a?(Hash) && text?(login["nonce"]) && text?(login["code_verifier"])
     return refuse_reported(form["error"]) if form.key?("error")
 
@@ -73,7 +74,7 @@ class Api::V1::AuthController < Api::V1::ApiController
   def oidc_exchange
     form = posted
     ticket = form["ticket"]
-    held = take(ticket_key(ticket)) if text?(ticket)
+    held = tickets.take(ticket_key(ticket)) if text?(ticket)
     return render_unauthorized unless held.is_a?(Hash)
 
     unless this_browser?(held["browser"])
@@ -134,7 +135,7 @@ class Api::V1::AuthController < Api::V1::ApiController
   def send_ticket(grant, ttl, fragment = {})
     ticket = SecureRandom.urlsafe_base64(RANDOM_BYTES)
     browser = browser_secret
-    $redis.set(ticket_key(ticket), JSON.generate(grant.merge("browser" => digest(browser))), ex: ttl.to_i)
+    tickets.put(ticket_key(ticket), grant.merge("browser" => digest(browser)), ttl)
     cookies.signed[BROWSER_COOKIE] = cookie(browser, BROWSER_TTL)
     redirect_to spa_callback({ ticket: ticket }.merge(fragment)), allow_other_host: true
   end
@@ -202,13 +203,12 @@ class Api::V1::AuthController < Api::V1::ApiController
     end
   end
 
-  # Reads and removes in one step: of several requests for one key, one at
-  # most gets the entry.
-  def take(key)
-    value = $redis.getdel(key)
-    JSON.parse(value) if value
-  rescue JSON::ParserError
-    nil
+  def states
+    SnucseId::SealedStore.new(:state)
+  end
+
+  def tickets
+    SnucseId::SealedStore.new(:ticket)
   end
 
   def state_key(state)

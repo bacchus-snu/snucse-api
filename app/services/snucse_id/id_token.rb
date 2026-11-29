@@ -13,8 +13,9 @@ module SnucseId
     SIGNATURE_BYTES = 64
     # How far the provider's clock may differ from this one, in seconds.
     CLOCK_SKEW = 60
-    # A token answers a login that is still in progress, so one issued longer
-    # ago than a login may take, in seconds, is not that answer.
+    # The provider issues a token when its code is redeemed, moments before
+    # it is verified here; one issued longer ago than this, in seconds, is not
+    # the answer to that redemption.
     MAX_AGE = 600
     # Bounds the work spent on a token before its signature has been checked;
     # far above the size of any token a provider issues.
