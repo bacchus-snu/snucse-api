@@ -165,10 +165,17 @@ class SnucseIdCutoverTest < ActiveSupport::TestCase
     end
   end
 
-  # The column's collation holds full-width digits equal to plain ones, so
-  # the unique index would turn the plain subject away.
+  # A collation may hold full-width digits equal to plain ones, or disregard
+  # a trailing space; the stored subject is one that the column's collation
+  # holds equal to the plain subject, so the unique index would turn the
+  # plain subject away.
   def test_link_refuses_a_subject_the_database_holds_equal_to_one_stored
-    holder = member_account("holder", sub: "９００１")
+    holder = member_account("holder")
+    held = ["９００１", "9001 "].find do |sub|
+      holder.update_columns(id_sub: sub)
+      User.exists?(id_sub: "9001")
+    end
+    assert held, "the collation holds no spelling of the subject equal to it"
     one = member_account("first")
 
     assert_nothing_written do

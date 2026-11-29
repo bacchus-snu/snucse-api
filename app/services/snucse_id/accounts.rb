@@ -113,19 +113,21 @@ module SnucseId
       end
 
       def assign_profile_fields(user, claims)
-        user.name = text(claims["name"], name_limit)
-        user.set_identity_information(bs_number: text(claims["student_id"], DETAIL_LIMIT),
-                                      email: text(claims["email"], DETAIL_LIMIT))
+        user.name = text(claims["name"], [User, "name"], [Profile, "name"])
+        user.set_identity_information(bs_number: detail(claims["student_id"]), email: detail(claims["email"]))
       end
 
-      def name_limit
-        [User.columns_hash["name"].limit, Profile.columns_hash["name"].limit].compact.min
+      # Written into the column of the account's details, so held to what
+      # that column stores as well.
+      def detail(value)
+        held = text(value, [User, "information"])
+        held if held && held.length <= DETAIL_LIMIT
       end
 
-      def text(value, limit)
+      def text(value, *columns)
         return unless value.is_a?(String) && value.valid_encoding? && value.present?
 
-        value if limit.nil? || value.length <= limit
+        value if columns.all? { |model, name| model.fits_column?(name, value) }
       end
     end
   end

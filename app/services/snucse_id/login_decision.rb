@@ -70,20 +70,21 @@ module SnucseId
       end
 
       # Text that is not blank and fits each column it is written to. It is
-      # stored as it comes; nothing else is asked of it.
+      # stored as it comes; nothing else is asked of it. Asked before any
+      # statement carries it, since a statement with text that does not fit
+      # fails or compares something other than the text.
       def storable?(value, *columns)
         return false unless value.is_a?(String) && value.valid_encoding? && value.present?
 
-        columns.all? do |model, name|
-          limit = model.columns_hash[name].limit
-          limit.nil? || value.length <= limit
-        end
+        columns.all? { |model, name| model.fits_column?(name, value) }
       end
 
       # Compared as the columns compare, so an address is taken here exactly
-      # when the unique index on profile addresses would turn it away.
+      # when the unique index on profile addresses would turn it away. Text
+      # that the column of reserved words cannot hold is none of them.
       def taken?(username)
-        Profile.unscoped.where(sid: username).exists? || ReservedWord.where(word: username).exists?
+        Profile.unscoped.where(sid: username).exists? ||
+          (ReservedWord.fits_column?("word", username) && ReservedWord.where(word: username).exists?)
       end
 
       def refuse(reason)

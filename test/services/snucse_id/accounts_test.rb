@@ -398,6 +398,48 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
     assert_equal [nil, nil, nil], [user.name, user.bs_number, user.email]
   end
 
+  # The student number and the email address are written into the column of
+  # the account's details, and are held to what it can store.
+  def test_sync_takes_a_value_three_byte_columns_cannot_hold_as_absent
+    user = users(:admin)
+    beyond = { "name" => "새이름\u{1F600}", "student_id" => "2020-\u{10000}", "email" => "new\u{1F600}@snu.ac.kr" }
+    held = { "name" => "새이름￿", "student_id" => "2020-54321", "email" => "new@snu.ac.kr" }
+
+    with_three_byte_tables(User, Profile) do
+      beyond.each_key do |claim|
+        sync(user, held)
+        sync(user, held.merge(claim => beyond[claim]))
+
+        user.reload
+        present = { "name" => user.name, "student_id" => user.bs_number, "email" => user.email }.compact
+        assert_equal held.except(claim), present, claim
+      end
+    end
+  end
+
+  def test_create_member_on_three_byte_columns_leaves_out_what_they_cannot_hold
+    user = nil
+
+    with_three_byte_tables(User, Profile, ReservedWord) do
+      assert_difference -> { User.count } => 1, -> { Profile.count } => 1, -> { Follow.count } => 6 do
+        user = create_member({ "name" => "새내기\u{1F600}", "email" => "\u{1F600}@snu.ac.kr" })
+      end
+
+      user.reload
+      assert_equal ["NewComer", nil, "2026-12345", nil], [user.username, user.name, user.bs_number, user.email]
+      assert_equal %w[NewComer NewComer], Profile.where(admin_id: user.id).pick(:sid, :name)
+    end
+  end
+
+  def test_create_member_on_three_byte_columns_refuses_a_subject_or_username_they_cannot_hold
+    with_three_byte_tables(User, Profile, ReservedWord) do
+      [{ "sub" => "9001\u{1F600}" }, { "username" => "NewComer\u{1F600}" }, { "username" => "\u{10000}" }]
+        .each do |overrides|
+        assert_refused("idp", overrides.inspect) { create_member(overrides) }
+      end
+    end
+  end
+
   def test_sync_keeps_the_public_flag_of_the_email
     user = users(:admin)
 

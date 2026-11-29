@@ -89,21 +89,28 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     assert_equal 0, admin.reload.level
   end
 
-  # The collation of the column holds each of these equal to the stored
-  # subject, and the unique index would not store one beside it.
+  # Each differs from the stored subject only in what a collation may
+  # disregard: letter case and accents, which every collation of these
+  # columns disregards, and width, a zero-width space, NUL or a trailing
+  # space, which some do. One the column's collation holds equal to the
+  # stored subject is not the account's, and the unique index would not
+  # store it beside the account's; any other is another subject.
   def test_sub_that_only_the_collation_holds_equal_is_not_the_account
     link(users(:admin), "abc1001")
+    subs = ["ABC1001", "Abc1001", "\u00E1bc1001", "abc1001\u200B", "abc1001\u0000", "\uFF41\uFF42\uFF431001",
+            "abc1001 "]
+    equal = subs.select { |sub| User.exists?(id_sub: sub) }
 
-    ["ABC1001", "Abc1001", "abc1001\u200B", "abc1001\u0000", "\uFF41\uFF42\uFF431001", "\u00E1bc1001"].each do |sub|
-      assert User.exists?(id_sub: sub), "#{sub.inspect} was expected to compare as equal"
-      assert_refused "idp", decide("sub" => sub), sub.inspect
-    end
+    assert_equal ["ABC1001", "Abc1001", "\u00E1bc1001"], equal.first(3)
+    equal.each { |sub| assert_refused "idp", decide("sub" => sub), sub.inspect }
+    (subs - equal).each { |sub| assert_consent decide("sub" => sub), sub.inspect }
   end
 
   def test_sub_that_differs_is_another_subject
     link(users(:admin), "abc1001")
 
-    ["abc1001 ", " abc1001", "abc1001\n", "abc1002", "abc100", "abc10011"].each do |sub|
+    [" abc1001", "abc1001\n", "abc1002", "abc100", "abc10011"].each do |sub|
+      assert_not User.exists?(id_sub: sub), sub.inspect
       assert_consent decide("sub" => sub), sub.inspect
       assert_refused "not_major", decide("sub" => sub, "groups" => []), sub.inspect
     end
@@ -255,16 +262,18 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
   end
 
   # The username would be the address of a profile, and the unique index on
-  # addresses is the judge of whether two of them are the same one. In this
-  # schema it compares without regard to letter case, width or accents.
+  # addresses is the judge of whether two of them are the same one. Every
+  # collation of these columns compares without regard to letter case or
+  # accents, and some without regard to width or a trailing space.
   def test_new_user_refused_on_what_the_index_holds_equal_to_a_profile_address
     group_profile("Lounge")
     ReservedWord.create!(word: "settings")
+    usernames = ["Admin", "ADMIN", "lounge", "LOUNGE", "L\u00F3unge", "\uFF2C\uFF4F\uFF55\uFF4E\uFF47\uFF45", "admin "]
+    equal = usernames.select { |username| Profile.unscoped.exists?(sid: username) }
 
-    ["Admin", "ADMIN", "lounge", "LOUNGE", "L\u00F3unge", "\uFF2C\uFF4F\uFF55\uFF4E\uFF47\uFF45"].each do |username|
-      assert Profile.unscoped.exists?(sid: username), "#{username} was expected to compare as equal"
-      assert_refused "taken", decide("username" => username), username
-    end
+    assert_equal ["Admin", "ADMIN", "lounge", "LOUNGE", "L\u00F3unge"], equal.first(5)
+    equal.each { |username| assert_refused "taken", decide("username" => username), username.inspect }
+    (usernames - equal).each { |username| assert_consent decide("username" => username), username.inspect }
     %w[Settings SETTINGS].each do |username|
       assert_refused "taken", decide("username" => username), username
     end
@@ -274,7 +283,7 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     group_profile("Lounge")
     ReservedWord.create!(word: "settings")
 
-    ["adm", "admi", "admin2", "xadmin", "loung", "lounge2", "setting", "settingss", "admin ", " admin", "_1", "16"]
+    ["adm", "admi", "admin2", "xadmin", "loung", "lounge2", "setting", "settingss", " admin", "_1", "16"]
       .each do |username|
       assert_consent decide("username" => username), username.inspect
     end
@@ -311,5 +320,39 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     assert_consent SnucseId::LoginDecision.call(claims.except("name", "student_id", "email"))
     assert_consent decide("name" => 1, "student_id" => ["2026-12345"], "email" => { "a" => "b" })
     assert_consent decide("name" => "\xFF", "student_id" => "\xFF", "email" => "\xFF")
+    assert_consent decide("name" => "새내기\u{1F600}", "student_id" => "\u{1F600}", "email" => "a\u{1F600}@snu.ac.kr")
+  end
+
+  # A statement that carries text its column cannot hold fails, or compares
+  # the text cut short, so such a subject or username is refused before any
+  # statement carries it.
+  def test_subject_or_username_that_three_byte_columns_cannot_hold_is_refused_unasked
+    link(users(:admin), "1001")
+
+    with_three_byte_tables(User, Profile, ReservedWord) do
+      [{ "sub" => "1001\u{1F600}" }, { "sub" => "9001\u{10000}" }, { "sub" => "9001\u{1F600}", "groups" => [] },
+       { "username" => "newcomer\u{1F600}" }, { "username" => "\u{1F600}" }].each do |overrides|
+        statements = statements_during { assert_refused "idp", decide(overrides), overrides.inspect }
+
+        assert_empty statements.select { |sql| sql.b.include?("\u{1F600}".b) || sql.b.include?("\u{10000}".b) },
+                     overrides.inspect
+      end
+      assert_signs_in users(:admin), decide("sub" => "1001", "username" => "admin\u{1F600}")
+      assert_consent decide("username" => "새내기￿")
+    end
+  end
+
+  # An address that the reserved words' column cannot hold is none of them.
+  def test_username_is_looked_for_among_reserved_words_only_as_their_column_holds_it
+    username = "newcomer\u{1F600}"
+    result = nil
+
+    with_three_byte_tables(ReservedWord) do
+      statements = statements_during { result = decide("username" => username) }
+
+      assert_empty statements.select { |sql| sql.include?("reserved_words") && sql.b.include?(username.b) }
+      held = User.fits_column?("username", username) && Profile.fits_column?("sid", username)
+      held ? assert_consent(result) : assert_refused("idp", result)
+    end
   end
 end

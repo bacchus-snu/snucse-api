@@ -1529,6 +1529,71 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_equal [User.find_by!(id_sub: "9001")], ApiKey.where(access_token: tokens).map(&:user).uniq
   end
 
+  # --- what three-byte columns hold ----------------------------------------
+
+  # The tables as a database created with utf8mb3 has them: none of their
+  # text columns holds a character beyond U+FFFF.
+  THREE_BYTE_TABLES = [User, Profile, ApiKey, ReservedWord].freeze
+
+  def test_linked_member_signs_in_without_the_fields_three_byte_columns_cannot_hold
+    user = users(:admin)
+    identity = link(user, "4242").merge("name" => "홍길동\u{1F600}", "email" => "gildong\u{1F600}@snu.ac.kr")
+
+    with_three_byte_tables(*THREE_BYTE_TABLES) do
+      ticket = login(identity).fetch("ticket")
+
+      assert_equal 200, exchange({ ticket: ticket }).status
+      assert_equal user, ApiKey.find_by!(access_token: json.fetch("accessToken")).user
+      user.reload
+      assert_equal [nil, "2020-10001", nil], [user.name, user.bs_number, user.email]
+    end
+  end
+
+  def test_consent_opens_the_account_without_the_fields_three_byte_columns_cannot_hold
+    with_three_byte_tables(*THREE_BYTE_TABLES) do
+      ticket = login(identity("name" => "새내기\u{1F600}", "student_id" => "2026-\u{10000}")).fetch("ticket")
+
+      assert_difference -> { User.count } => 1, -> { Profile.count } => 1, -> { ApiKey.count } => 1 do
+        assert_equal 200, exchange({ ticket: ticket, consent: true }).status
+      end
+      user = User.find_by!(id_sub: "9001")
+      assert_equal ["newcomer", nil, nil, "newcomer@snu.ac.kr"], [user.username, user.name, user.bs_number, user.email]
+      assert_equal %w[newcomer newcomer], Profile.where(admin_id: user.id).pick(:sid, :name)
+    end
+  end
+
+  def test_subject_or_username_three_byte_columns_cannot_hold_is_refused_at_the_callback
+    with_three_byte_tables(*THREE_BYTE_TABLES) do
+      [identity("sub" => "9001\u{1F600}"), identity("username" => "newcomer\u{1F600}"),
+       link(users(:admin), "4242").merge("sub" => "4242\u{1F600}")].each do |claims|
+        output = logged do
+          authorization = start
+          assert_refused_at_callback("idp", { code: grant(authorization, claims), state: authorization["state"] })
+        end
+
+        assert_includes output, "SNUCSE ID sign-in refused: idp"
+        refute_includes output, "sign-in failed", claims.inspect
+      end
+    end
+  end
+
+  # The claims of a consent ticket are decided on again by the time of
+  # consent, on what the columns hold then.
+  def test_exchange_refuses_a_consent_ticket_whose_claims_three_byte_columns_cannot_hold
+    with_three_byte_tables(*THREE_BYTE_TABLES) do
+      { "sub" => "9001\u{1F600}", "username" => "newcomer\u{1F600}" }.each do |claim, value|
+        ticket = login(identity).fetch("ticket")
+        held = stored(ticket_key(ticket))
+        store_sealed(ticket_key(ticket), held.merge("claims" => held["claims"].merge(claim => value)))
+
+        assert_no_difference ["User.count", "ApiKey.count", "Profile.count", "Follow.count"] do
+          assert_equal 403, exchange({ ticket: ticket, consent: true }).status, claim
+          assert_equal({ "error" => "idp" }, json)
+        end
+      end
+    end
+  end
+
   # --- logout -------------------------------------------------------------
 
   def test_destroy_session_revokes_token

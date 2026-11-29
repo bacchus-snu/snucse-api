@@ -7,7 +7,10 @@ class Api::V1::ApiController < ApplicationController
   # set exactly when the request is authenticated.
   def check_api_key
     authenticate_or_request_with_http_token do |token, options|
-      api_key = ApiKey.find_by(access_token: token)
+      # A token is stored as it was issued, so text that its column cannot
+      # hold is none, and a lookup carrying it would fail or look for
+      # something other than it.
+      api_key = ApiKey.find_by(access_token: token) if ApiKey.fits_column?("access_token", token)
       # The column compares as its collation does, so another case or accent of
       # a token finds its key; only the exact bytes are the token.
       user = api_key.user if api_key&.usable? && ActiveSupport::SecurityUtils.secure_compare(api_key.access_token, token)

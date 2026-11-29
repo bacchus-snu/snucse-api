@@ -37,7 +37,8 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
     live = api_keys(:admin_key).access_token
     { unknown: UNKNOWN_TOKEN, expired: api_keys(:expired_key).access_token,
       revoked: api_keys(:revoked_key).access_token, orphaned: orphaned.access_token,
-      without_expiry: without_expiry.access_token, upcased: live.upcase, accented: live.sub("a", "á") }
+      without_expiry: without_expiry.access_token, upcased: live.upcase, accented: live.sub("a", "á"),
+      beyond_u_ffff: "#{live}\u{1F600}", not_utf8: "#{live}\xFF".b }
   end
 
   # [label, verb, path] of every route of Api::V1, with 1 for each part of
@@ -154,6 +155,24 @@ class Api::V1::ApiControllerTest < ActionDispatch::IntegrationTest
     [live.upcase, live.sub("a", "á"), live.sub("a", "ä")].each do |spelling|
       assert_not_equal live, spelling
       assert_equal unknown, refusal(spelling), spelling
+    end
+  end
+
+  # A token is stored as it was issued, so text that the column cannot hold
+  # is none. A request header comes as bytes, which the connection takes as
+  # UTF-8.
+  def test_token_the_column_cannot_hold_is_refused_unasked
+    unknown = refusal(UNKNOWN_TOKEN)
+    live = api_keys(:admin_key).access_token
+
+    with_three_byte_tables(ApiKey) do
+      ["#{live}\u{1F600}", "#{live}\u{1F600}".b, "\u{10000}", "#{live}\xFF".b, "\xFF".b, "#{live}\xF0\x9F".b].each do |token|
+        statements = statements_during { assert_equal unknown, refusal(token), token.inspect }
+
+        assert_empty statements.select { |sql| sql.b.include?(token.b) }, token.inspect
+      end
+      get ME, headers: authorized(live)
+      assert_response :success
     end
   end
 
