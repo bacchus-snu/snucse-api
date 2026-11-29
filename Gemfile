@@ -12,6 +12,8 @@ gem 'jbuilder', '~> 2.15'
 gem 'redis', '~> 6.0'
 # Use ActiveModel has_secure_password
 gem 'bcrypt', '~> 3.1', '>= 3.1.22'
+# Verifies the ID tokens issued by the OpenID Connect provider
+gem 'jwt', '~> 3.0'
 
 gem 'tzinfo-data', '~> 1.2026'
 
