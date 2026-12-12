@@ -93,7 +93,7 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
   end
 
   def identity(overrides = {})
-    { "sub" => "9001", "username" => "newcomer", "name" => "새내기", "groups" => ["major"],
+    { "sub" => "9001", "username" => "newcomer", "name" => "새내기", "groups" => ["snucse-web-users"],
       "student_id" => "2026-12345", "email" => "newcomer@snu.ac.kr" }.merge(overrides)
   end
 
@@ -1177,14 +1177,14 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
   end
 
   def test_the_store_holds_nothing_it_could_tell_of_a_member
-    member = identity("sub" => "subject-9001", "username" => "newcomer", "name" => "새내기", "groups" => ["major"],
+    member = identity("sub" => "subject-9001", "username" => "newcomer", "name" => "새내기", "groups" => ["snucse-web-users"],
                       "student_id" => "2026-12345", "email" => "newcomer@snu.ac.kr")
     ticket = login(member).fetch("ticket")
     start
 
     assert_equal 2, $redis.keys("oidc:*").size
     $redis.keys("oidc:*").each { |key| assert_match SEALED, $redis.get(key), key }
-    ["subject-9001", "newcomer", "새내기", "2026-12345", "newcomer@snu.ac.kr", "major", "claims", "browser",
+    ["subject-9001", "newcomer", "새내기", "2026-12345", "newcomer@snu.ac.kr", "snucse-web-users", "claims", "browser",
      stored(ticket_key(ticket)).fetch("browser")].each do |readable|
       refute_includes everything_stored, readable
     end

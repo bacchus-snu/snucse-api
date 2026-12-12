@@ -11,7 +11,7 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
       "sub" => "9001",
       "username" => "newcomer",
       "name" => "새내기",
-      "groups" => ["major"],
+      "groups" => ["snucse-web-users"],
       "student_id" => "2026-12345",
       "email" => "newcomer@snu.ac.kr"
     }.merge(overrides)
@@ -84,7 +84,7 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     admin.update_columns(level: 0)
 
     assert_no_difference ["User.count", "Profile.count", "Follow.count"] do
-      assert_refused "barred", decide("sub" => "1001", "username" => "newcomer", "groups" => ["major"])
+      assert_refused "barred", decide("sub" => "1001", "username" => "newcomer", "groups" => ["snucse-web-users"])
     end
     assert_equal 0, admin.reload.level
   end
@@ -177,24 +177,27 @@ class SnucseIdLoginDecisionTest < ActiveSupport::TestCase
     end
   end
 
-  def test_new_major_user_gets_consent
+  def test_new_web_group_member_gets_consent
     assert_no_difference ["User.count", "Profile.count", "Follow.count"] do
       assert_consent decide
     end
-    assert_consent decide("groups" => %w[undergraduate major cse])
+    assert_consent decide("groups" => %w[undergraduate snucse-web-users])
+    assert_consent decide("groups" => %w[snucse-legacy snucse-web-users])
   end
 
-  def test_new_user_without_major_refused
+  def test_new_user_without_web_group_refused
     assert_refused "not_major", decide("groups" => [])
-    assert_refused "not_major", decide("groups" => %w[undergraduate cse])
+    assert_refused "not_major", decide("groups" => %w[undergraduate major snucse-legacy])
     assert_refused "not_major", SnucseId::LoginDecision.call(claims.except("groups"))
   end
 
-  def test_only_an_array_element_equal_to_major_counts
-    ["major", "notmajor", "major minor", nil, true, 1, { "major" => true }, { "0" => "major" },
-     ["notmajor"], ["majors"], ["Major"], ["MAJOR"], [" major"], ["major "], ["major\n"], ["major\u0000"],
-     [["major"]], [{ "major" => true }], [nil], [:major], ["major", 1], ["major", nil],
-     ["major", ["cse"]]].each do |groups|
+  def test_only_an_array_element_equal_to_web_group_counts
+    ["snucse-web-users", "notsnucse-web-users", "snucse-web-users minor", nil, true, 1,
+     { "snucse-web-users" => true }, { "0" => "snucse-web-users" },
+     ["notsnucse-web-users"], ["snucse-web-user"], ["SNUCSE-WEB-USERS"], [" snucse-web-users"],
+     ["snucse-web-users "], ["snucse-web-users\n"], ["snucse-web-users\u0000"],
+     [["snucse-web-users"]], [{ "snucse-web-users" => true }], [nil], [:"snucse-web-users"],
+     ["snucse-web-users", 1], ["snucse-web-users", nil], ["snucse-web-users", ["cse"]]].each do |groups|
       assert_refused "not_major", decide("groups" => groups), groups.inspect
     end
   end

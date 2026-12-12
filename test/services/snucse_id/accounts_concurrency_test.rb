@@ -19,7 +19,7 @@ class SnucseIdAccountsConcurrencyTest < ActiveSupport::TestCase
   end
 
   def claims(sub, username)
-    { "sub" => sub, "username" => username, "name" => "경주자", "groups" => ["major"],
+    { "sub" => sub, "username" => username, "name" => "경주자", "groups" => ["snucse-web-users"],
       "student_id" => "2026-12345", "email" => "racer@snu.ac.kr" }
   end
 
