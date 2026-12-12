@@ -10,7 +10,7 @@ class SnucseIdAccountsTest < ActiveSupport::TestCase
       "sub" => "9001",
       "username" => "NewComer",
       "name" => "새내기",
-      "groups" => ["major"],
+      "groups" => ["snucse-web-users"],
       "student_id" => "2026-12345",
       "email" => "newcomer@snu.ac.kr"
     }.merge(overrides)

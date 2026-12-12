@@ -8,8 +8,7 @@ module SnucseId
   module LoginDecision
     Result = Data.define(:outcome, :user, :reason)
 
-    # The group whose members may open an account.
-    NEW_ACCOUNT_GROUP = "major".freeze
+    NEW_ACCOUNT_GROUP = "snucse-web-users".freeze
 
     class << self
       # Answers :sign_in with the linked account, :consent when a new account
@@ -63,8 +62,6 @@ module SnucseId
         Result.new(outcome: :consent, user: nil, reason: nil)
       end
 
-      # A string of group names is not a list of them: "notmajor" contains
-      # "major" and is not it.
       def member?(groups)
         groups.is_a?(Array) && groups.all?(String) && groups.include?(NEW_ACCOUNT_GROUP)
       end
